@@ -51,7 +51,8 @@ describe('board page auto-refresh', () => {
   })
   it('renders temporary workers as small cards carrying a letter and the ticket title', () => {
     const css = readFileSync(new URL('../src/web/tokens.css', import.meta.url), 'utf8')
-    expect(source).toContain('temporaryWorkers.map(')
+    expect(source).toContain('shown.map((worker, index) => temporaryWorkerCard(worker, index))')
+    expect(source).toContain('const MAX_TEMP_CARDS = 6')
     expect(source).toContain('function temporaryLabel(index)')
     expect(source).toContain('function temporaryWorkerCard(worker, index)')
     expect(source).toContain('temp-card-ticket')
@@ -63,6 +64,16 @@ describe('board page auto-refresh', () => {
     expect(css).toMatch(/\.temp-card \{[^}]*border-radius/)
     expect(source).toContain("querySelectorAll('.team-lead .temp-card')")
     expect(css).toContain('.team-edges .edge.edge-worker')
+  })
+  it('opens a temporary worker\'s own session from right-click and Shift+F10, never rename or delete', () => {
+    expect(source).toContain('function openWorkerMenu(sessionId, x, y)')
+    expect(source).toContain("element?.closest('.temp-card[data-session-id]')")
+    expect(source).toContain("active.closest('.temp-card[data-session-id]')")
+    const body = source.slice(source.indexOf('function openWorkerMenu('), source.indexOf('function render()'))
+    expect(body).toContain('data-menu-action="open"')
+    expect(body).not.toContain('rename')
+    expect(body).not.toContain('delete')
+    expect(body).toContain("menu.dataset.memberId = ''")
   })
   it('draws worker branches even when there are no regular members', () => {
     expect(source).toContain('(members.length > 0 || temporaryWorkers.length > 0)')

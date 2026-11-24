@@ -221,6 +221,9 @@ function memberCard(row, isLead) {
       </div>
     </article>`}
 
+/** Newest temporary workers shown under the lead; older ones fold into one "+N" chip so the column never runs away. */
+const MAX_TEMP_CARDS = 6
+
 /** A/B…Z, then A1/B1… for temporary workers beyond the alphabet. */
 function temporaryLabel(index) {
   const letter = String.fromCharCode(65 + index % 26)
@@ -265,7 +268,10 @@ function renderTeam() {
   }
   const lead = leadRow() ?? rows[0]
   const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
-  const workers = temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)).join('')
+  const shown = temporaryWorkers.slice(0, MAX_TEMP_CARDS)
+  const hidden = temporaryWorkers.length - shown.length
+  const workers = shown.map((worker, index) => temporaryWorkerCard(worker, index)).join('') +
+    (hidden > 0 ? `<div class="temp-more" title="另有 ${hidden} 个临时工未显示">+${hidden}</div>` : '')
   container.className = 'team-tree'
   container.innerHTML = (lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
     (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>') +
@@ -777,6 +783,21 @@ function openMemberMenu(id, x, y) {
   menu.dataset.sessionId = sessionId
 }
 
+/** A temporary worker's menu: only "open session", bound to the worker's own Session (`worker-<ticketId>`). */
+function openWorkerMenu(sessionId, x, y) {
+  const menu = document.querySelector('#context-menu')
+  if (menu === null || sessionId === '') return
+  menu.innerHTML = '<button type="button" role="menuitem" data-menu-action="open">打开会话</button>'
+  menu.hidden = false
+  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - 176)) + 'px'
+  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - 176)) + 'px'
+  menu.querySelector('button[data-menu-action="open"]')?.focus()
+  // No member id: member-only actions can never target a temporary worker.
+  menu.dataset.memberId = ''
+  menu.dataset.memberName = ''
+  menu.dataset.sessionId = sessionId
+}
+
 function render() {
   if (!booted) return
   updateSummary()
@@ -1045,6 +1066,12 @@ document.querySelector('#context-menu')?.addEventListener('keydown', event => {
 
 document.addEventListener('contextmenu', event => {
   const element = event.target instanceof Element ? event.target : null
+  const worker = element?.closest('.temp-card[data-session-id]')
+  if (worker instanceof HTMLElement) {
+    event.preventDefault()
+    openWorkerMenu(worker.dataset.sessionId ?? '', event.clientX, event.clientY)
+    return
+  }
   const card = element?.closest('.card[data-member-id]')
   if (!(card instanceof HTMLElement)) return
   event.preventDefault()
@@ -1056,6 +1083,13 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && menu !== null && !menu.hidden) { closeMenu(); return }
   if ((event.key !== 'F10' || !event.shiftKey) && event.key !== 'ContextMenu') return
   const active = document.activeElement
+  const workerCard = active instanceof Element ? active.closest('.temp-card[data-session-id]') : null
+  if (workerCard instanceof HTMLElement) {
+    event.preventDefault()
+    const box = workerCard.getBoundingClientRect()
+    openWorkerMenu(workerCard.dataset.sessionId ?? '', box.right - 168, box.top + 24)
+    return
+  }
   const card = active instanceof Element ? active.closest('.card[data-member-id]') : null
   if (!(card instanceof HTMLElement)) return
   event.preventDefault()

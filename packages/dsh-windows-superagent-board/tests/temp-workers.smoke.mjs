@@ -88,19 +88,21 @@ const freePort = () => new Promise((resolve, reject) => {
   })
 })
 
+const NOW = Date.now()
+const iso = minutesAgo => new Date(NOW - minutesAgo * 60000).toISOString()
 const TEAM_MAIN = { id: 'lead', name: 'lead', role: 'lead', state: 'working' }
 const ROSTER = [
   { id: 't-1', name: '成员甲', role: '专项', state: 'idle', sessionId: 'teammate-1' },
 ]
 const TICKETS = [
-  { id: 'self-a', title: '临时任务 A：整理工单', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: '2026-11-11T08:00:00Z' },
-  { id: 'self-b', title: '临时任务 B：修复分页', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: '2026-11-11T08:01:00Z' },
-  { id: 'self-c', title: '临时任务 C：补截图', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: '2026-11-11T08:02:00Z' },
-  { id: 'self-done', title: '临时任务 D：已完成', state: 'done', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: '2026-11-11T07:00:00Z' },
+  { id: 'self-a', title: '临时任务 A：整理工单', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: iso(30) },
+  { id: 'self-b', title: '临时任务 B：修复分页', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: iso(29) },
+  { id: 'self-c', title: '临时任务 C：补截图', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: iso(28) },
+  { id: 'self-done', title: '临时任务 D：已完成', state: 'done', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: iso(90) },
 ]
 const BOARD = {
   schemaVersion: 1,
-  generatedAt: '2026-11-11T08:05:00Z',
+  generatedAt: iso(0),
   degraded: null,
   main: TEAM_MAIN,
   members: [],
@@ -114,9 +116,11 @@ const workerOf = (letter, startedAt) => ({
 })
 /** The running temporary workers the fake superagent `/team` reports; the page polls this every 3 s. */
 let workers = [
-  workerOf('a', '2026-11-11T08:00:00Z'),
-  workerOf('b', '2026-11-11T08:01:00Z'),
-  workerOf('c', '2026-11-11T08:02:00Z'),
+  workerOf('a', iso(30)),
+  workerOf('b', iso(29)),
+  workerOf('c', iso(28)),
+  // A ghost: the host still lists it, but its ticket is done - the board must not draw it.
+  workerOf('done', iso(27)),
 ]
 
 const superagent = createServer(async (request, response) => {
@@ -328,6 +332,17 @@ async function main() {
     check(new Set(run.ys.map(String)).size >= 2 && Math.abs(run.x - branch.centres[0]) < 2, 'the connector runs down the cards own centre line (' + run.x.toFixed(1) + ')')
     check(run.ys.some(y => Math.abs(y - branch.lanes[0]) < 1) && run.ys.some(y => Math.abs(y - branch.lanes[branch.lanes.length - 1]) < 1), 'the connector spans the first row to the last (' + JSON.stringify(branch.lanes) + ')')
     check(branch.segmentLength <= (branch.lanes[branch.lanes.length - 1] - branch.leadBottom) + Math.abs(branch.leadCentre - branch.centres[0]) + 24, 'the connector is a shortest-path run, not a detour (' + branch.segmentLength.toFixed(1) + ' px)')
+    // Symptom 1: the ghost (done ticket) is never drawn, although the host still lists it.
+    check(rows.length === 3 && !rows.some(row => row.title.includes('已完成')), 'a worker whose ticket is done is cleared from the board')
+    // Symptom 3: right-click on a worker card opens its own session; rename and delete are not offered.
+    await evaluate(cdp, 'window.__opened = []; window.parent.postMessage = message => { window.__opened.push(message) }')
+    await evaluate(cdp, "document.querySelector('#team .temp-card').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))")
+    const menu = await evaluate(cdp, "(() => { const menu = document.querySelector('#context-menu'); return { hidden: menu.hidden, actions: Array.from(menu.querySelectorAll('[data-menu-action]')).map(item => item.dataset.menuAction), sessionId: menu.dataset.sessionId } })()")
+    check(menu.hidden === false && menu.actions.join(',') === 'open', 'right-click on a worker card opens a menu with only open-session (' + JSON.stringify(menu) + ')')
+    check(menu.sessionId === 'worker-self-a', 'the menu is bound to the worker session id')
+    await evaluate(cdp, "document.querySelector('#context-menu [data-menu-action=\"open\"]').click()")
+    const posted = await evaluate(cdp, 'window.__opened')
+    check(posted.length === 1 && posted[0].type === 'open-session' && posted[0].id === 'worker-self-a', 'open-session is relayed to the shell with the worker session id (' + JSON.stringify(posted) + ')')
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
     await writeFile(ARTIFACT, Buffer.from(shot.data, 'base64'))
     console.log('screenshot ' + ARTIFACT)
@@ -340,7 +355,8 @@ async function main() {
     check(afterEnd.map(row => row.title).join('|') === [TICKETS[0].title, TICKETS[2].title].join('|'), 'the surviving cards keep their own tickets (C now reads 临时工B)')
 
     // 3. A new worker appears later: it takes the last letter, so the active set stays A..N.
-    workers = [workers[0], workers[1], { sessionId: 'worker-self-e', ticketId: 'self-e', ticketTitle: '临时任务 E：新开工', startedAt: '2026-11-11T09:00:00Z' }]
+    TICKETS.push({ id: 'self-e', title: '临时任务 E：新开工', state: 'executing', ownerMemberId: 'main', ownerKind: 'main', origin: 'self', updatedAt: iso(0) })
+    workers = [workers[0], workers[1], { sessionId: 'worker-self-e', ticketId: 'self-e', ticketTitle: '临时任务 E：新开工', startedAt: iso(0) }]
     await waitFor(cdp, "document.querySelectorAll('#team .temp-card').length", value => value === 3)
     const afterJoin = await readRows(cdp)
     check(afterJoin.map(row => row.name).join(',') === '临时工A,临时工B,临时工C', 'a new runner takes the smallest free label after the active set')

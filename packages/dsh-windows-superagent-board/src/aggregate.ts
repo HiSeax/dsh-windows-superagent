@@ -57,6 +57,26 @@ export interface BoardData {
   teamDown?: boolean
 }
 
+/** A temporary worker whose ticket has been silent this long is treated as stalled and leaves the board. */
+export const WORKER_STALE_MS = 6 * 60 * 60 * 1000
+
+/**
+ * The temporary workers that are really running: the ticket must still be listed by `board.json` as `executing` and
+ * must have shown activity (ticket update or worker start, whichever is newer) within `WORKER_STALE_MS`. Done, failed,
+ * removed and stalled tickets drop out, so a worker whose host row never ended cannot pin a ghost card forever. While
+ * the board feed is unavailable the rows pass through unchanged, so a transient outage never blanks live cards.
+ */
+export function liveWorkers(workers: readonly TemporaryWorker[], tickets: readonly BoardTicket[] | null, now: Date): TemporaryWorker[] {
+  if (tickets === null) return [...workers]
+  const byId = new Map(tickets.map(ticket => [ticket.id, ticket]))
+  return workers.filter(worker => {
+    const ticket = byId.get(worker.ticketId)
+    if (ticket === undefined || ticket.state !== 'executing') return false
+    const last = Math.max(Date.parse(ticket.updatedAt) || 0, Date.parse(worker.startedAt) || 0)
+    return last > 0 && now.getTime() - last < WORKER_STALE_MS
+  })
+}
+
 /**
  * Merges the roster with superagent's board: each member keeps the roster's display name, role and live state, and
  * the newest active ticket fills its "current ticket" fields. A missing board degrades the ticket data but keeps the
@@ -72,7 +92,7 @@ export function aggregate({ team, board, now, teamDown = false }: { team: TeamIn
     main: team.main,
     members: aliasMembers({ members: team.members ?? [], tickets, boardAvailable: board !== null }),
     tickets,
-    workers: team.workers ?? [],
+    workers: liveWorkers(team.workers ?? [], board === null ? null : tickets, now),
     ...(teamDown ? { teamDown: true } : {}),
   }
 }

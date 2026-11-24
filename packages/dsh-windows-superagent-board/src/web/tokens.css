@@ -493,6 +493,7 @@ section { margin-bottom: 24px; }
   transition: border-color .16s ease, background .16s ease;
 }
 .temp-card:hover { border-color: #8db8ea; background: linear-gradient(180deg, #f5faff, #edf5ff); }
+.temp-more { color: var(--muted); font-size: 11px; line-height: 15px; }
 .temp-card-name { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--accent); }
 .temp-card-ticket { overflow: hidden; color: var(--muted); font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
 /* Preview-only animation choices; no query parameter keeps the card static. */

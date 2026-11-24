@@ -69,6 +69,33 @@ describe('aggregate', () => {
     expect(r.members[0]!.ticketId).toBe('T-new')
   })
 
+  it('临时工：只保留工单仍 executing 且未停滞的，旧工/已结束/已删除的清除', () => {
+    const now = new Date('2026-11-24T09:30:00Z')
+    const worker = (id: string, startedAt: string) => ({ sessionId: `worker-${id}`, ticketId: id, ticketTitle: id, startedAt })
+    const ticket = (id: string, state: string, updatedAt: string) => ({ ...board.tickets[0]!, id, title: id, state, updatedAt })
+    const r = aggregate({
+      team: { ...team, workers: [
+        worker('live', '2026-11-24T08:00:00Z'),
+        worker('done', '2026-11-24T08:00:00Z'),
+        worker('stale', '2026-11-21T02:00:00Z'),
+        worker('gone', '2026-11-24T08:00:00Z'),
+      ] },
+      board: { ...board, tickets: [
+        ticket('live', 'executing', '2026-11-24T09:00:00Z'),
+        ticket('done', 'done', '2026-11-24T09:00:00Z'),
+        ticket('stale', 'executing', '2026-11-21T02:35:00Z'),
+      ] },
+      now,
+    })
+    expect(r.workers.map(item => item.ticketId)).toEqual(['live'])
+  })
+
+  it('临时工：board 不可用时不清除（避免瞬时故障清空卡片）', () => {
+    const workers = [{ sessionId: 'worker-x', ticketId: 'x', ticketTitle: 'x', startedAt: '2026-11-01T00:00:00Z' }]
+    const r = aggregate({ team: { ...team, workers }, board: null, now: new Date('2026-11-24T09:30:00Z') })
+    expect(r.workers).toEqual(workers)
+  })
+
   it('名册不可达时标记 teamDown 且成员为空', () => {
     const r = aggregate({ team: { main: team.main, members: [] }, board, now: new Date(), teamDown: true })
     expect(r.teamDown).toBe(true)
