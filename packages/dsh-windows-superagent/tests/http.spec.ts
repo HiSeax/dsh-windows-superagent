@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { registerHttp } from '../src/app/http.ts'
 import { PromptConflict } from '../src/app/prompts.ts'
 import { SettingsConflict } from '../src/app/settings.ts'
+import { ToolPolicyError } from '../src/app/tool-policy.ts'
 import type { HttpHost } from '../src/app/http.ts'
 import { SettingsSchema } from '../src/policy.ts'
 import { SetupError } from '../src/setup.ts'
@@ -95,4 +96,28 @@ it('answers a prompt save that lost a race with 409, and a settings body over 12
   expect(await call('PUT', 'settings/executor', { value, revision: 0 })).toEqual({ status: 400,
     body: { error: `Request exceeds ${128 * 1024} bytes` } })
   expect(saves).toEqual([])
+})
+
+it('routes role tool policy reads, catalog reads and validated saves', async () => {
+  const saved: unknown[] = []
+  const view = { orchestrator: ['read'], worker: ['write'], defaults: { orchestrator: ['read'], worker: ['write'] }, mandatory: ['orchestrator_team_report'], wakeOnTeammateReport: true, revision: 8 }
+  const call = serve({ toolPolicy: {
+    view: () => view,
+    catalog: async () => ({ tools: [{ name: 'mcp__argo__argo_search', source: 'global', write: false, defaultFor: [] }],
+      mandatory: ['orchestrator_team_report'], defaults: view.defaults }),
+    save: async (input: unknown) => {
+      const request = input as { orchestrator?: string[]; bad?: string }
+      if (request.bad || request.orchestrator?.includes('bad')) throw new ToolPolicyError('Unknown tools: bad', 'tool-policy/unknown')
+      if (input && typeof input === 'object' && (input as { revision?: number }).revision === 7) throw new ToolPolicyError('stale', 'tool-policy/conflict')
+      saved.push(input); return { ...view, revision: 9 }
+    },
+  } })
+  expect(await call('GET', 'orchestrator/tools')).toEqual({ status: 200, body: view })
+  expect(await call('GET', 'orchestrator/tools/catalog')).toMatchObject({ status: 200, body: { tools: [{ name: 'mcp__argo__argo_search' }] } })
+  expect(await call('PUT', 'orchestrator/tools', { orchestrator: ['read'], worker: ['write'], wakeOnTeammateReport: false, revision: 8 }))
+    .toMatchObject({ status: 200, body: { revision: 9 } })
+  expect(saved).toEqual([{ orchestrator: ['read'], worker: ['write'], wakeOnTeammateReport: false, revision: 8 }])
+  expect(await call('PUT', 'orchestrator/tools', { orchestrator: ['bad'], worker: [] })).toMatchObject({ status: 400, body: { code: 'tool-policy/unknown' } })
+  expect(await call('PUT', 'orchestrator/tools', { orchestrator: ['read'], worker: ['write'], revision: 7 })).toMatchObject({ status: 409, body: { code: 'tool-policy/conflict' } })
+  expect(await call('PUT', 'orchestrator/tools', { orchestrator: 'read', worker: [] })).toMatchObject({ status: 400, body: { issues: [{ path: 'orchestrator' }] } })
 })

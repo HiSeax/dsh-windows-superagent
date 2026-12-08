@@ -13,10 +13,12 @@ import type { HealthEntry } from '../infra/health.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
 import type { Effects } from './effects.ts'
 import type { Variable } from './execution-environment.ts'
+import type { PlanningGate } from './planning.ts'
 import { RetryHealth, type RetryHealthEvent } from './retry-health.ts'
 import { initializeRoleModel } from './role-models.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
+import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, resolveToolAllow, SHELL_TOOL, type ToolRole } from './tool-policy.ts'
 import type { Store } from './store.ts'
 import type { TeamReports, TeammateBrief } from './team.ts'
 import { KV } from '../kv.ts'
@@ -38,10 +40,12 @@ export interface SessionsHost {
   environment(ticket: Ticket): Variable[]
   /** Tools to register on the main Session (`ticket === undefined`) or on `ticket`'s worker Session. */
   tools(agent: Agent, ticket?: Ticket): Tool[]
+  /** Live role allow lists from volatile configuration; absent in tests means the historical defaults. */
+  toolAllow?(role: ToolRole): readonly string[]
   /** The brief of the team teammate a Session runs, when `Team` manages it; read on every request and decoration. */
   teammate?(sessionId: string): TeammateBrief | undefined
-  /** The durable teammate report queue, when the runtime manages a team. */
-  team?(): TeamReports
+  /** The durable teammate report queue and the roster's tool-policy lookups, when the runtime manages a team. */
+  team?(): TeamReports & { toolsKeyOf(sessionId: string): string; toolsDenyOf(sessionId: string): string[]; readyGateForSession(sessionId: string): Promise<PlanningGate | undefined> }
 }
 
 /**
@@ -50,7 +54,11 @@ export interface SessionsHost {
  */
 interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true
   /** This Session is a team teammate, so its turns are watched for a report the main Session never received. */
-  teammate?: true }
+  teammate?: true
+  /** The teammate tool-policy signature this binding applied; a saved policy change re-decorates at the next turn. */
+  toolsKey?: string
+  /** A policy changed while the teammate was running; re-decorate before the first step of its next turn. */
+  redecorateOnStep?: true }
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-windows-superagent-worker', ROUTER_PRESET = 'dsh-windows-superagent-router'
@@ -63,13 +71,11 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 /**
- * The DSH tools an Executor Session works with: files, search, the shell and its jobs, the web, skills, its todo list and
- * subagents. It gets no other tool the profile has, whenever it was registered: none that asks or shows a person something,
- * changes the profile, schedules work or starts goals outside the worker slots, the pause and a person's hold, starts or
- * messages other Sessions, or edits documents.
+ * The DSH tools an Executor Session works with by default: files, search, the shell and its jobs, the web, skills, its todo list and
+ * subagents. The live list comes from the volatile `workerTools.allow` configuration; this default keeps a fresh install at the
+ * historical twenty tools and is used where no configuration is available.
  */
-const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search',
-  'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent']
+const WORK_TOOLS = DEFAULT_WORKER_TOOLS
 /**
  * The tools whose call means a teammate turn produced something a person could use: a file written or edited, or a command
  * run. A turn of reads asks nothing of the main Session, so it needs no report.
@@ -234,6 +240,10 @@ export class Sessions {
     host.effects.handle('relay', ({ text }, requestId) => this.prompt(host.masterId, requestId, text, 'steer'), { ordered: true })
     host.effects.handle('notice', ({ value, summary }, name) => this.inject(name, value, summary), { ordered: true })
   }
+  /** Re-decorates every live Session this plugin bound, so a saved role tool policy applies without a host restart. */
+  async refreshToolPolicies(): Promise<void> {
+    for (const agent of this.ctx.agents.list()) if (this.bindings.has(agent)) await this.decorate(agent)
+  }
   /** Subscribes to host agent and session events so newly created sessions are decorated and model-budget retries are reflected in health. Call once at startup. */
   install(): void {
     const ctx = this.ctx
@@ -251,14 +261,20 @@ export class Sessions {
       if (binding.teammate) {
         const turn = foldTeammateTurn(this.teammateTurns.get(agent.id), event as RetryHealthEvent)
         if (turn) this.teammateTurns.set(agent.id, turn)
+        // A policy saved while the turn ran applies at the next turn, never in the middle of this one.
+        if (event.type === 'turn/end' && binding.toolsKey !== (this.host.team?.().toolsKeyOf(agent.id) ?? '')) {
+          binding.redecorateOnStep = true
+        }
       }
     })
     ctx.on('agent/created', async ({ agent }) => { await this.decorate(agent); return undefined })
-    // Repair a teammate whose report tool was unregistered by an earlier lifecycle before it takes another step.
+    // Repair a teammate whose report tool was unregistered by an earlier lifecycle before it takes another step, and
+    // apply a tool policy saved during a previous turn at the first step of the next turn.
     ctx.on('agent/pre-step', async ({ agent }, next) => {
-      if (agent.id !== this.host.masterId && this.host.teammate?.(agent.id) && !this.hasTeammateReport(agent)) {
-        this.ctx.logger.warn('dsh-windows-superagent teammate %s lost orchestrator_team_report; re-decorating before its step', agent.id)
-        await this.decorate(agent)
+      if (agent.id !== this.host.masterId && this.host.teammate?.(agent.id)) {
+        const binding = this.bindings.get(agent)
+        if (!this.hasTeammateReport(agent)) this.ctx.logger.warn('dsh-windows-superagent teammate %s lost orchestrator_team_report; re-decorating before its step', agent.id)
+        if (!this.hasTeammateReport(agent) || binding?.redecorateOnStep) await this.decorate(agent)
       }
       const decision = await next()
       if (agent.id !== this.host.masterId || decision.kind !== 'enter') return decision
@@ -317,6 +333,13 @@ export class Sessions {
     this.ctx.permissionPresets.set(result.agent.session, 'danger-full-access')
     await this.ctx.sessionController.rename({ sessionId: id as SessionId, title })
     return result.agent
+  }
+  /** Re-decorates a loaded teammate so a saved tool policy applies immediately; returns false when the Session is not live. */
+  async refreshTeammateTools(sessionId: string): Promise<boolean> {
+    const agent = this.ctx.agents.get(sessionId as SessionId)
+    if (!agent || !this.host.teammate?.(agent.id)) return false
+    await this.decorate(agent)
+    return true
   }
   /** Returns whether `sessionId` already holds the message delivered under `requestId`, or `false` if the session does not exist. */
   async holds(sessionId: string, requestId: string): Promise<boolean> {
@@ -416,10 +439,29 @@ export class Sessions {
     binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-windows-superagent-teammate', order: 9_000, interpolate: false,
       text: teammateSection(() => this.host.teammate?.(agent.id),
         () => this.ctx.logger.warn('dsh-windows-superagent teammate %s is missing from the roster while its prompt section composes; its teammate section is empty', agent.id)) }))
+    // The roster's per-member deny mask: it can only remove preset-inherited global tools; the report tool below is
+    // registered in the Session's own scope, so `orchestrator_team_report` stays available no matter what the mask names.
+    const deny = this.host.team?.().toolsDenyOf(agent.id) ?? []
+    binding.toolsKey = this.host.team?.().toolsKeyOf(agent.id) ?? ''
+    if (deny.length > 0) {
+      try {
+        binding.disposers.push(agent.ctx.tools.restrict({ deny }))
+      } catch (error) {
+        this.ctx.logger.error('dsh-windows-superagent teammate %s has an invalid saved tool policy (%s); it runs with the preset default until the panel saves a valid one', agent.id, String(error))
+      }
+    }
     const execute = async (args: z.infer<typeof TEAM_REPORT.schema>) => {
       const current = this.host.teammate?.(agent.id) ?? brief
       const reports = this.host.team?.()
       if (reports !== undefined) {
+        // The team's ready receipt is a ticket-close receipt when a ticket is attributable; missing planning files reject it.
+        if (args.state === 'ready') {
+          const gate = await reports.readyGateForSession(agent.id)
+          if (gate && !gate.ok) {
+            return { ok: false, queued: false, planning_files: 'incomplete', gaps: gate.gaps,
+              fix: 'Create or repair these non-empty planning files before reporting ready: task_plan.md, notes.md, deliverable.md.' }
+          }
+        }
         const report = reports.queueReport({ teammateId: current.id, name: current.name, sessionId: agent.id,
           state: args.state, summary: args.summary, ...(args.question ? { question: args.question } : {}) })
         return { ok: true, queued: true, reportId: report.id }
@@ -527,7 +569,15 @@ export class Sessions {
     if (master) {
       const shell = shellToolOf(agent)
       // The main Session asks a person with the official `ask_user_question` card (preset row `tool-ask-user`); workers never do.
-      binding.disposers.push(agent.ctx.tools.restrict({ allow: ['skill', shell, 'read', 'read_image', 'job_output', 'job_list', 'job_kill', 'ask_user_question'] }),
+      // The allow list is volatile configuration; only names inherited in this Session's parent scope may reach `restrict`,
+      // because DSH throws on an unknown name instead of silently ignoring it.
+      const inherited = host.toolAllow?.('orchestrator') ?? DEFAULT_ORCHESTRATOR_TOOLS
+      // The default carries the platform's shell name; an agent inheriting the other shell gets its own name instead.
+      const configured = inherited.map(name => name === SHELL_TOOL ? shell : name)
+      const parent = scopeParentOf(agent)
+      const available = new Set(configured.filter(name => agent.ctx.tools.get(name, parent) !== undefined))
+      const allow = resolveToolAllow(configured, available, DEFAULT_ORCHESTRATOR_TOOLS)
+      binding.disposers.push(agent.ctx.tools.restrict({ allow }),
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent), shell)))
     } else {
       // An Executor Session keeps the profile's work tools it has, which DSH requires to be known; its own tools are not masked.
@@ -557,7 +607,9 @@ export class Sessions {
   private workOnly(agent: Agent, ticketId: string): (() => void)[] {
     const store = this.host.store
     const parent = scopeParentOf(agent)
-    const allow = WORK_TOOLS.filter(name => agent.ctx.tools.get(name, parent))
+    const configured = this.host.toolAllow?.('worker') ?? WORK_TOOLS
+    const available = new Set(configured.filter(name => agent.ctx.tools.get(name, parent) !== undefined))
+    const allow = resolveToolAllow([...configured], available, WORK_TOOLS)
     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(() => {
       const current = store.tickets.get(ticketId)
       return !current || !liveTicket(current) ? 'Ticket ended; new work needs a new authorized ticket' : undefined

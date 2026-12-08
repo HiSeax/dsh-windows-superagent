@@ -36,6 +36,15 @@ describe('boot self-check', () => {
     await deliverBootNotice({ enabled: true, masterId: HOST, bootAt: new Date(bootAt.getTime() + 5 * 60_000), deliver: target.deliver })
     expect(target.followup).toHaveBeenCalledTimes(2)
   })
+  it('carries recovered active-ticket plan lines in the boot notice', async () => {
+    const target = delivery()
+    await deliverBootNotice({ enabled: true, masterId: HOST, bootAt: new Date('2026-11-06T00:29:45+08:00'),
+      recovery: ['t-1 Fix login: in_progress; next_step=run tests'], deliver: target.deliver })
+    const message = target.inbox.nextTurn[0]!
+    const text = message.content.map(block => block.type === 'text' ? block.text : '').join('')
+    expect(text).toContain('工单计划恢复：')
+    expect(text).toContain('t-1 Fix login: in_progress; next_step=run tests')
+  })
   it('recomputes the same boot instant across a reload in one process', () => {
     const first = hostBootAt(), second = hostBootAt()
     expect(second.toISOString()).toBe(first.toISOString())
@@ -52,6 +61,9 @@ describe('boot self-check', () => {
     expect(bootNoticeText(bootAt)).not.toContain('重启记录')
     expect(bootNoticeText(bootAt, '[2026-11-06 00:29:45] watchdog started (pid 3808)'))
       .toContain('重启记录：[2026-11-06 00:29:45] watchdog started (pid 3808)')
+    expect(bootNoticeText(bootAt, undefined, ['t-1 Fix login: in_progress; next_step=run tests']))
+      .toContain('工单计划恢复：\n- t-1 Fix login: in_progress; next_step=run tests')
+    expect(bootNoticeText(bootAt, 'watchdog line', ['t-1 x'])).toContain('重启记录：watchdog line')
     const directory = mkdtempSync(join(tmpdir(), 'boot-'))
     const file = join(directory, 'desktop-watchdog.log')
     writeFileSync(file, '[2026-11-05 20:00:00] watchdog stopped\n[2026-11-06 00:29:45] watchdog started (pid 3808)\n')

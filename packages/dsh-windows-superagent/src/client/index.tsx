@@ -12,13 +12,15 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { openKnownSession, SessionNavigationError } from '../navigation.ts'
 import { App } from './app.tsx'
+import { MemoryWatch } from './memory-watch.tsx'
 import { PluginConfig, usePageForm } from './deployment.tsx'
 import { en, zh } from './locales.ts'
 import type { T } from './text.ts'
 
 type ClientContext = Context & { sessions: ISessions }
 const NS = 'dshSuperagent'
-const PANEL_ID = 'dsh-windows-superagent' as MainPanelId
+/** Sidebar and main-panel id. Keep it distinct from the bundle entry id (`ENTRY`): using the entry id as the main key did not activate the panel in DSH 0.2.2-rc.1. */
+const PANEL_ID = 'superagent' as MainPanelId
 const ENTRY = 'dsh-windows-superagent'
 
 function HammerIcon({ size }: SidebarPanelIconOwnerProps) {
@@ -50,9 +52,15 @@ export const inject = ['slots', 'locale', 'sessions', 'uiWorkspace']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-windows-superagent: dictionaries')
   const t = ctx.locale.bind(NS)
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS, inject: () => ({}) },
-    (props: { t: T }) => <Mounted ctx={ctx} t={props.t} />))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 10, label: () => t('panel'), locale: NS }, HammerIcon))
+  ctx.slots.inject('main', () => ctx.slots.inject('sidebar.panellist', () => {
+    const main = ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS },
+      () => <Mounted ctx={ctx} t={t} />)
+    const icon = ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 10, label: () => t('panel'), locale: NS }, HammerIcon)
+    return () => { icon(); main() }
+  }))
   ctx.slots.inject('plugins.row.config', () => ctx.slots.register({ name: 'plugins.row.config', key: `${ENTRY}#${ENTRY}`, locale: NS },
     (props: PluginConfigViewProps & { t: T }) => <PluginConfig t={props.t} view={props.view} form={props.form} />))
+  // Additive frame-wide seat: the memory prompt must not replace any shipped overlay entry.
+  ctx.slots.register({ name: 'shell.overlay', id: 'superagent-memory-watch', order: 20, locale: NS },
+    () => <MemoryWatch ctx={ctx} t={t} />)
 }

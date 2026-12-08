@@ -228,6 +228,7 @@ div.dt-preview-head { color: var(--dsw-alias-label-secondary); }
 .dt-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dt-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease; }
 .dt-switch[aria-checked='true'] .dt-switch-thumb { transform: translateX(16px); }
+.dt-switch:disabled { opacity: 0.5; cursor: not-allowed; }
 .dt-state-dot { position: relative; display: inline-block; flex: none; width: 10px; height: 10px; color: var(--dsw-alias-state-idle-primary); }
 .dt-state-dot::after { content: ''; position: absolute; inset: 20%; border-radius: 50%; background: currentColor; }
 .dt-state-dot[data-state='done'] { color: var(--dsw-alias-state-success-primary); }

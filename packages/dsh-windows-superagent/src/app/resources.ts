@@ -1,5 +1,7 @@
 /** Serves paginated context resources to orchestrator_read so large bodies stay out of model prompts until requested. */
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { UserError, key, latestReport, reached, runningAssignment, threadKey, type Ticket, type Trigger } from '../core/index.ts'
 import { batchOf, inputMessage, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { readGithub } from '../sources/github-read.ts'
@@ -17,6 +19,7 @@ import type { PromptVersion, Prompts } from './prompts.ts'
 import type { Sessions } from './sessions.ts'
 import type { Settings } from './settings.ts'
 import { KV } from '../kv.ts'
+import { planningAudit, planningWeeklyReport } from './planning.ts'
 import type { Store } from './store.ts'
 import type { TextCache } from './cache.ts'
 
@@ -27,6 +30,8 @@ export const RESOURCES: readonly { name: string; holds: string; executor?: true 
   { name: 'threads', holds: 'subscribed threads, newest activity first, with their labels, tickets, current assessment and polling errors' },
   { name: 'thread/<key>', holds: 'one thread: its label and link, its tickets and latest decisions, and its triggers, newest first', executor: true },
   { name: 'decisions', holds: 'decisions, newest first' },
+  { name: 'programs', holds: 'Programs' },
+  { name: 'program/<name>', holds: 'one Program', executor: true },
   { name: 'decision/<id>', holds: 'one decision with its audit' },
   { name: 'ticket/<id>', holds: 'a ticket\'s card, the trigger, decision and threads it is tied to, its latest assignments with the start of each '
     + 'report, and its inputs, newest first', executor: true },
@@ -62,6 +67,8 @@ export interface ResourceHost {
   readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'skills' | 'defaultChanged'>
   readonly commands: Commands
   readonly masterId: string
+  /** The state directory the host opened; Programs live under its `programs/`. */
+  readonly stateDir: string
   readonly context: Context
   promptVersion(sessionId: string): PromptVersion
   /** Whether a Session may read `revision` (the revision it currently runs under or any revision it ran under previously). */
@@ -207,6 +214,38 @@ const ROUTES: readonly Route[] = [
     return sourcePage(read, 'feishu', () => feishuRead(commands, ref, read.resource, read.host.feishuPageSize()))
   }],
   ['github/', read => sourcePage(read, 'github', () => readGithub(read.host.commands.withSignal(read.signal), read.resource))],
+  ['programs', ({ host }) => {
+    const dir = join(host.stateDir, 'programs')
+    const programs = existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => {
+      const base = join(dir, entry.name)
+      const head = join(base, 'PROGRAM.md')
+      const lanes = join(base, 'lanes')
+      return {
+        name: entry.name,
+        has_program: existsSync(head),
+        updated: statSync(base).mtime.toISOString(),
+        program_head: existsSync(head) ? readFileSync(head, 'utf8').split('\n').slice(0, 8).join('\n') : '',
+        lanes: existsSync(lanes)
+          ? readdirSync(lanes).map(file => ({ file, mtime: statSync(join(lanes, file)).mtime.toISOString() }))
+          : [],
+      }
+    }) : []
+    return { programs }
+  }],
+  ['program/', read => {
+    const { host, rest, ticketId } = read
+    if (!rest || rest.includes('/') || rest.includes('\\') || rest.includes('..') || rest.includes(':')) throw new Error('Unknown context resource')
+    // A worker reads only the Program its own ticket names; the main Session reads any.
+    if (ticketId && host.store.tickets.get(ticketId)?.program !== rest) throw new Error('This Program does not belong to this worker')
+    const base = join(host.stateDir, 'programs', rest)
+    if (!existsSync(base)) throw new Error(`Unknown Program: ${rest}`)
+    const file = (name: string) => existsSync(join(base, name)) ? readFileSync(join(base, name), 'utf8') : ''
+    const laneDir = join(base, 'lanes')
+    const lanes = existsSync(laneDir)
+      ? readdirSync(laneDir).sort().map(name => `## lanes/${name}\n${file(join('lanes', name))}`).join('\n\n')
+      : ''
+    return text(read, `# PROGRAM.md\n\n${file('PROGRAM.md')}\n\n# decisions.md\n\n${file('decisions.md')}\n\n${lanes}`)
+  }],
   ['trigger/', async read => {
     const { host, rest, ticketId, offset, signal } = read
     if (!rest || rest.includes('/')) throw new Error('Unknown context resource')
@@ -231,6 +270,11 @@ const ROUTES: readonly Route[] = [
         around: { ...around.before ? { before: triggerLine(around.before) } : {}, ...around.after ? { after: triggerLine(around.after) } : {} },
       } : {}),
       ...text(read, found.text) }
+  }],
+  ['plan', async read => {
+    main(read)
+    const audit = await planningAudit(read.host.store.tickets.active())
+    return { audit, report: planningWeeklyReport(audit) }
   }],
   ['ticket/', async read => {
     const { host, resource, rest, ticketId, signal } = read

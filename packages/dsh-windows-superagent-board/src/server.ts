@@ -107,6 +107,24 @@ export interface TeamFetchOptions {
 const teamState = (value: unknown): string =>
   value === 'running' ? 'working' : value === 'idle' ? 'idle' : value === 'stored' ? 'stored' : 'unknown'
 
+/** A subagent read is an optional enrichment: a reader that never answers must not wedge the whole board feed. */
+const SUBAGENT_TIMEOUT_MS = 3000
+/** After a read hangs once, that Session is skipped for this long, so a wedged service does not tax every poll. */
+const READER_RETRY_MS = 30000
+
+/** Races one reader call against a deadline; a hang or a rejection both resolve undefined and drop the enrichment. */
+async function bounded<T>(promise: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), SUBAGENT_TIMEOUT_MS) })
+  try {
+    return await Promise.race([promise, deadline])
+  } catch {
+    return undefined
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /** One `/team` row, or null when the payload is not a teammate. */
 function teammateOf(value: unknown): TeamMemberInput | null {
   if (value === null || typeof value !== 'object') return null
@@ -263,15 +281,26 @@ export async function startBoardServer(options: BoardServerOptions = {}): Promis
   const now = options.now ?? (() => new Date())
   const subagents = options.subagents
   const subagentCache = new Map<string, { at: number; value: TeamMemberInput['subagents'] }>()
+  /** Sessions whose reader hung, and the epoch ms until which their next read is skipped. */
+  const readerSkip = new Map<string, number>()
   /** Adds running direct children to working members; a missing reader or a failing call simply omits the field. */
   const attachSubagents = async (roster: TeamInput): Promise<TeamInput> => {
     if (!subagents) return roster
     const members = await Promise.all((roster.members ?? []).map(async member => {
       if (member.state !== 'working' || !member.sessionId) return member
+      // A reader that just hung stays skipped for READER_RETRY_MS, so the poll does not re-pay the bound every time.
+      const skipUntil = readerSkip.get(member.sessionId)
+      if (skipUntil !== undefined && Date.now() < skipUntil) return member
       const cached = subagentCache.get(member.sessionId)
       if (cached && Date.now() - cached.at < 2000) return cached.value ? { ...member, subagents: cached.value } : member
       try {
-        const entries = await subagents.listDescendants(member.sessionId)
+        // Bounded: a reader that never answers (a stuck Session in the host service) must not wedge the aggregate.
+        const entries = await bounded(subagents.listDescendants(member.sessionId))
+        if (entries === undefined) {
+          readerSkip.set(member.sessionId, Date.now() + READER_RETRY_MS)
+          return member
+        }
+        readerSkip.delete(member.sessionId)
         const running = entries.filter(entry => entry.kind === 'child' &&
           (entry.parentId === member.sessionId || entry.depth === 1) && entry.activity === 'running' &&
           !String(entry.label ?? '').startsWith('Side: '))

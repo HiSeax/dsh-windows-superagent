@@ -62,6 +62,10 @@ node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  -
 
 更多：**[SETUP.md](SETUP.md)** · 挂载示例 [`examples/profiles/desktop/cordis.patch.example.yml`](examples/profiles/desktop/cordis.patch.example.yml) · 端到端演示 [`examples/walkthrough.md`](examples/walkthrough.md)
 
+## 0.3.0 有什么新东西
+
+成员工具可逐项选择、成员交活后主动唤醒主控、界面内存看门狗、任务规划文件、团队管理面板、按活动空闲触发的心跳，以及看板修复。完整中文说明见 [0.3.0 更新公告](docs/RELEASE-NOTES-0.3.0.md)。
+
 ## 0.2.6 有什么新东西
 
 | 变更 | 说明 |

@@ -21,7 +21,8 @@ function memory(): Pick<Store, 'get' | 'set'> {
 const rosterOf = (store: Pick<Store, 'get'>): Teammate[] => store.get(KV.team.roster) ?? []
 
 /** A host whose Session lifecycle calls are recorded, with the DSH services `Team` reads. */
-function host(options: { ensureFail?: Error; adoptFail?: Error; wakeFail?: Error; archiveFail?: Error; archived?: boolean; noSubagents?: boolean; tickets?: Ticket[] } = {}) {
+function host(options: { ensureFail?: Error; adoptFail?: Error; wakeFail?: Error; archiveFail?: Error; archived?: boolean; noSubagents?: boolean;
+  tickets?: Ticket[]; wakeOnReport?: boolean } = {}) {
   const store = memory(), ensured: unknown[][] = [], adopted: unknown[][] = [], prompted: unknown[][] = [], waked: unknown[][] = []
   const renamed: { sessionId: string; title: string }[] = [], archived: { sessionId: string; stopActivity?: boolean }[] = []
   const agents = new Map<string, { status: string }>()
@@ -32,6 +33,7 @@ function host(options: { ensureFail?: Error; adoptFail?: Error; wakeFail?: Error
   const context = {
     get: (name: string) => name === 'subagents' && options.noSubagents !== true ? subagents : undefined,
     agents: { get: (id: string) => agents.get(id) },
+    logger: { warn: vi.fn(), error: vi.fn() },
     sessionController: { rename: async (request: { sessionId: string; title: string }) => { renamed.push(request) } },
     workspaceRegistry: {
       archivedSessionIds: options.archived ? ['teammate-known'] as SessionId[] : [] as SessionId[],
@@ -44,11 +46,12 @@ function host(options: { ensureFail?: Error; adoptFail?: Error; wakeFail?: Error
   const sessions = {
     ensure: async (...args: unknown[]) => { if (options.ensureFail) throw options.ensureFail; ensured.push(args) },
     adopt: async (...args: unknown[]) => { if (options.adoptFail) throw options.adoptFail; adopted.push(args) },
-    wake: async (...args: unknown[]) => { if (options.wakeFail) throw options.wakeFail; waked.push(args) },
+    wake: async (...args: unknown[]) => { waked.push(args); if (options.wakeFail) throw options.wakeFail },
     prompt: async (...args: unknown[]) => { prompted.push(args) },
   }
   const withTickets = options.tickets === undefined ? store : { ...store, tickets: { list: () => options.tickets! } }
-  const team = new Team({ context, store: withTickets as never, sessions: sessions as never, stateDir: 'C:/work' })
+  const team = new Team({ context, store: withTickets as never, sessions: sessions as never, stateDir: 'C:/work', masterId: 'master',
+    ...(options.wakeOnReport === undefined ? {} : { wakeOnTeammateReport: () => options.wakeOnReport! }) })
   return { team, store, agents, children, subagents, ensured, adopted, prompted, waked, renamed, archived }
 }
 
@@ -257,6 +260,40 @@ describe('Team', () => {
     expect(h.team.status().pendingReports).toBe(2)
     expect(h.team.takePendingReports().map(report => report.id)).toEqual([first.id, second.id])
     expect(h.team.status().pendingReports).toBe(0)
+  })
+
+  it('wakes an idle main Session once for a batch of ready/blocked reports, and not for progress', async () => {
+    const h = host()
+    h.agents.set('master', { status: 'idle' })
+    h.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'progress', summary: '进行中' })
+    h.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'blocked', summary: '等待决定' })
+    h.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'ready', summary: '完成了' })
+    h.team.queueReport({ teammateId: 't-2', name: '乙', sessionId: 's-2', state: 'blocked', summary: '需要决定', question: '选 A 还是 B' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(h.waked).toEqual([['master']])
+  })
+
+  it('does not wake when the setting is off or the main Session is running', async () => {
+    const off = host({ wakeOnReport: false })
+    off.agents.set('master', { status: 'idle' })
+    off.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'ready', summary: '完成了' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(off.waked).toEqual([])
+
+    const busy = host()
+    busy.agents.set('master', { status: 'running' })
+    busy.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'ready', summary: '完成了' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(busy.waked).toEqual([])
+  })
+
+  it('keeps the report when waking fails and only warns', async () => {
+    const h = host({ wakeFail: new Error('session/writer-held') })
+    h.agents.set('master', { status: 'idle' })
+    expect(() => h.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'ready', summary: '完成了' })).not.toThrow()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(h.waked).toEqual([['master']])
+    expect(h.team.status().pendingReports).toBe(1)
   })
 })
 

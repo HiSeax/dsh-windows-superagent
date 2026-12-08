@@ -6,16 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { resolveGithub, resolveLocalRepository, GITHUB_OPTIONAL_CODES } from '../src/deployment.ts'
 import type { Machine } from '../src/deployment.ts'
-import { NO_HEARTBEAT } from '../src/app/heartbeat.ts'
+import { testMachine } from './fixtures/deployment.ts'
 
 let dir: string
-/** Mutable Volatile stand-in for the machine's live limits. */
-const reference = <T>(value: T) => ({ get: () => value, set: () => {} }) as never
 
-const machine = (): Machine => ({
-  stateDir: dir, promptMaxChars: reference(100000), admissionContextMaxPages: reference(10),
-  admissionContextTimeoutMs: reference(15000), heartbeat: NO_HEARTBEAT,
-})
+const machine = (): Machine => testMachine({ stateDir: dir })
 
 /** A subprocess stand-in that records each argv and answers with the verdict the test chooses. */
 function subprocessThat(verdict: (argv: string[]) => boolean, calls: string[][] = []): SubprocessRuntime {

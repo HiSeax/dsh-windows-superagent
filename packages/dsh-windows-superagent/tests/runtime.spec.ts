@@ -49,9 +49,11 @@ let guards: Map<string, Guard>
 let restricts: Map<string, unknown[]>
 type HttpHandler = (req: unknown, res: unknown) => Promise<void>
 let http: HttpHandler
-async function api(method: string, path: string): Promise<{ status: number; body: unknown }> {
+async function api(method: string, path: string, json?: unknown): Promise<{ status: number; body: unknown }> {
   let status = 0, text = ''
-  const req = { method, url: `/orchestrator/api/${path}`, headers: { host: '127.0.0.1:3082', 'x-orchestrator-request': '1' } }
+  const chunks = json === undefined ? [] : [Buffer.from(JSON.stringify(json))]
+  const req = { method, url: `/orchestrator/api/${path}`, headers: { host: '127.0.0.1:3082', 'x-orchestrator-request': '1' },
+    async *[Symbol.asyncIterator]() { yield* chunks } }
   await http(req, { writeHead: (code: number) => { status = code }, end: (data: string) => { text = data } })
   return { status, body: JSON.parse(text) }
 }
@@ -172,13 +174,19 @@ beforeEach(async () => {
         tool); return () => sessionTools.delete(tool.name) },
         // Preset tools are inherited; subagent is registered on the agent itself and cannot be named by restrict.
         get: (name: string, scope?: object) => {
-          const own = scope === agents.get(sessionId)
+          const own = scope === agents.get(sessionId) || scope === undefined
           return (scope === preset || own) && inherited.includes(name) || own && name === 'subagent' ? { name } : undefined
         },
-        restrict: vi.fn((rule: { allow: string[] }) => {
-          if (rule.allow.some(name => !inherited.includes(name))) throw new Error('Restriction names a non-inherited tool')
+        restrict: vi.fn((rule: { allow?: string[]; deny?: string[] }) => {
+          const named = [...rule.allow ?? [], ...rule.deny ?? []]
+          if (named.some(name => !inherited.includes(name))) throw new Error('Restriction names a non-inherited tool')
           restricts.set(sessionId, [...restricts.get(sessionId) ?? [], rule]); return () => {}
         }),
+        schemas: (scope?: object) => {
+          const own = scope === agents.get(sessionId) || scope === undefined
+          const names = scope === preset ? [...inherited] : own ? [...inherited, ...sessionTools.keys()] : []
+          return names.map(name => ({ name, description: `${name} tool` }))
+        },
         guard: vi.fn((check: Guard) => { guards.set(sessionId, check); return () => {} }) })
       agentCtx.reflect.provide('skills', { register: () => () => {} })
       agentCtx.reflect.provide('systemPrompt', { section: (spec: Section) => { sections.set(sessionId, spec); return () => {} } })
@@ -1562,6 +1570,32 @@ it('refuses an ended ticket\'s worker its tools, and restricts the main Session 
   // A worker keeps only the profile's work tools: none that ask a person, change the profile, schedule or start work outside
   // the worker slots, reach other Sessions or edit documents, whenever they were registered.
   expect(restricts.get(sessionId)).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+})
+
+it('applies a teammate tool policy as a deny mask, keeps the report tool, and restores the preset default', async () => {
+  await runtime.team.add({ name: 'Auditor', role: 'Review work' })
+  const [teammate] = await runtime.team.list()
+  expect(teammate!.tools.denied).toEqual([])
+  // Unknown tool names refuse to save instead of silently landing in the roster.
+  await expect(runtime.team.updateTools(teammate!.id, ['not_a_tool'])).rejects.toMatchObject({ code: 'unknownTeammateTool' })
+  // An idle teammate is re-decorated at once: the deny mask lands immediately.
+  const { policy } = await runtime.team.updateTools(teammate!.id, ['bash', 'web_search'])
+  expect(policy).toMatchObject({ deny: ['bash', 'web_search'] })
+  expect(restricts.get(teammate!.sessionId)?.at(-1)).toEqual({ deny: ['bash', 'web_search'] })
+  // The report tool is registered in the Session's own scope: outside the mask, still visible.
+  const [masked] = await runtime.team.list()
+  expect(masked!.tools.hasReport).toBe(true)
+  expect(masked!.tools.denied).toEqual(['bash', 'web_search'])
+  // The HTTP route round-trips the same change; an empty deny list restores the preset default.
+  const saved = await api('PUT', `team/${teammate!.id}/tools`, { deny: ['bash'] })
+  expect(saved.status).toBe(200)
+  expect((saved.body as { policy: { deny: string[] } }).policy.deny).toEqual(['bash'])
+  const restored = await api('PUT', `team/${teammate!.id}/tools`, { deny: [] })
+  expect(restored.status).toBe(200)
+  expect((restored.body as { policy: null }).policy).toBeNull()
+  // A malformed or unknown body is a 400, not a silent write.
+  expect((await api('PUT', `team/${teammate!.id}/tools`, { deny: ['not_a_tool'] })).status).toBe(400)
+  expect((await api('PUT', `team/${teammate!.id}/tools`, { allow: [] })).status).toBe(400)
 })
 
 it('gives an explicit ticket\'s worker a prompt without the limits of an inferred Mandate', async () => {

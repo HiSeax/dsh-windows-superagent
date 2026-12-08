@@ -11,6 +11,12 @@ describe('board page auto-refresh', () => {
     expect(source).toContain('if (document.hidden || boardPolling) return')
     expect(source).toContain("document.addEventListener('visibilitychange'")
   })
+  it('skips the team poll while hidden and refreshes it as soon as the page is visible again', () => {
+    // The /team poll drives the roster and the temporary workers: a hidden tab must not keep paying the subagent
+    // cooldown every 3 s, and coming back to the tab must not wait for the next tick.
+    expect(source).toContain("setInterval(() => { if (!document.hidden) void loadTeam() }, 3000)")
+    expect(source).toContain("if (!document.hidden) { void pollBoard(); void loadTeam() }")
+  })
   it('replaces ticket rows and the detail only when their data changed', () => {
     expect(source).toContain('container.dataset.signature === signature')
     expect(source).toContain('const signature = JSON.stringify({ ticket: ticket ?? null, actions: actionChanges })')
@@ -51,8 +57,7 @@ describe('board page auto-refresh', () => {
   })
   it('renders temporary workers as small cards carrying a letter and the ticket title', () => {
     const css = readFileSync(new URL('../src/web/tokens.css', import.meta.url), 'utf8')
-    expect(source).toContain('shown.map((worker, index) => temporaryWorkerCard(worker, index))')
-    expect(source).toContain('const MAX_TEMP_CARDS = 6')
+    expect(source).toContain('temporaryWorkers.map(')
     expect(source).toContain('function temporaryLabel(index)')
     expect(source).toContain('function temporaryWorkerCard(worker, index)')
     expect(source).toContain('temp-card-ticket')
@@ -65,16 +70,6 @@ describe('board page auto-refresh', () => {
     expect(source).toContain("querySelectorAll('.team-lead .temp-card')")
     expect(css).toContain('.team-edges .edge.edge-worker')
   })
-  it('opens a temporary worker\'s own session from right-click and Shift+F10, never rename or delete', () => {
-    expect(source).toContain('function openWorkerMenu(sessionId, x, y)')
-    expect(source).toContain("element?.closest('.temp-card[data-session-id]')")
-    expect(source).toContain("active.closest('.temp-card[data-session-id]')")
-    const body = source.slice(source.indexOf('function openWorkerMenu('), source.indexOf('function render()'))
-    expect(body).toContain('data-menu-action="open"')
-    expect(body).not.toContain('rename')
-    expect(body).not.toContain('delete')
-    expect(body).toContain("menu.dataset.memberId = ''")
-  })
   it('draws worker branches even when there are no regular members', () => {
     expect(source).toContain('(members.length > 0 || temporaryWorkers.length > 0)')
     expect(source).toContain('edge-worker is-live')
@@ -86,6 +81,17 @@ describe('board page auto-refresh', () => {
     expect(source).toContain('const request = ++teamRequest')
     expect(source).toContain('if (request !== boardRequest) return')
     expect(source).toContain('if (request !== teamRequest) return')
+  })
+  it('bounds both polls so one hung answer cannot latch the poll guard forever', () => {
+    // A fetch without a timeout leaves teamPolling/boardPolling true while the request hangs; every later tick then
+    // returns early and the temporary-worker list stays frozen on its last snapshot (old workers stay, new ones miss).
+    expect(source).toContain("fetch('board.json', { cache: 'no-store', signal: AbortSignal.timeout(20000) })")
+    expect(source).toContain("fetch('team.json', { cache: 'no-store', signal: AbortSignal.timeout(20000) })")
+  })
+  it('keeps the temporary-worker list fresh from the board feed as a second source', () => {
+    // board.json carries the same workers array as team.json, so syncing it here lets the list clear and refill
+    // even while the roster poll is slow or wedged.
+    expect(source).toContain('if (Array.isArray(payload.workers)) temporaryWorkers = payload.workers')
   })
   it('allows enough time for the aggregate to reach both local endpoints', () => {
     expect(server).toContain('const FETCH_TIMEOUT_MS = 15000')

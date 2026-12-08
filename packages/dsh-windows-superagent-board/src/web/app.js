@@ -221,9 +221,6 @@ function memberCard(row, isLead) {
       </div>
     </article>`}
 
-/** Newest temporary workers shown under the lead; older ones fold into one "+N" chip so the column never runs away. */
-const MAX_TEMP_CARDS = 6
-
 /** A/B…Z, then A1/B1… for temporary workers beyond the alphabet. */
 function temporaryLabel(index) {
   const letter = String.fromCharCode(65 + index % 26)
@@ -242,7 +239,7 @@ function temporaryWorkerCard(worker, index) {
     '<span class="subagent-eye subagent-eye-l"></span><span class="subagent-eye subagent-eye-r"></span>' +
     '<span class="subagent-blush subagent-blush-l"></span><span class="subagent-blush subagent-blush-r"></span>' +
     '<span class="subagent-mouth"></span></span>'
-  return `<article class="temp-card" tabindex="0" title="${escapeHtml(label + ' · ' + title)}"${worker.sessionId === undefined ? '' : ` data-session-id="${escapeHtml(worker.sessionId)}"`}>
+  return `<article class="temp-card" tabindex="0" title="${escapeHtml(label + ' · ' + title)}"${worker.sessionId === undefined ? '' : ` data-session-id="${escapeHtml(worker.sessionId)}"`} data-member-id="${escapeHtml('temp:' + (worker.ticketId ?? label))}">
         ${orb}
         <strong class="temp-card-name">${escapeHtml(label)}</strong>
         <span class="temp-card-ticket">${escapeHtml(title)}</span>
@@ -268,10 +265,7 @@ function renderTeam() {
   }
   const lead = leadRow() ?? rows[0]
   const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
-  const shown = temporaryWorkers.slice(0, MAX_TEMP_CARDS)
-  const hidden = temporaryWorkers.length - shown.length
-  const workers = shown.map((worker, index) => temporaryWorkerCard(worker, index)).join('') +
-    (hidden > 0 ? `<div class="temp-more" title="另有 ${hidden} 个临时工未显示">+${hidden}</div>` : '')
+  const workers = temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)).join('')
   container.className = 'team-tree'
   container.innerHTML = (lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
     (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>') +
@@ -760,14 +754,21 @@ function closeMenu() {
   if (menu !== null) menu.hidden = true
 }
 
-function openMemberMenu(id, x, y) {
+/**
+ * Opens the card menu for any card that carries a `data-member-id`: a roster member, the synthetic lead, or a
+ * temporary worker. The session id comes straight off the card, so a temporary worker — whose session is not in the
+ * roster — still gets a live "打开会话". Rename and delete stay roster-only: a temporary worker has no roster row,
+ * so it reads only the entry into its conversation.
+ */
+function openCardMenu(card, x, y) {
   const menu = document.querySelector('#context-menu')
-  if (menu === null) return
-  const lead = leadRow()
+  if (menu === null || !(card instanceof HTMLElement)) return
+  const id = card.dataset.memberId ?? ''
+  const sessionId = card.dataset.sessionId ?? ''
   const row = memberRows().find(member => member.id === id)
+  const lead = leadRow()
   const raw = row ?? (lead?.id === id ? lead : undefined)
   const current = displayNameOf(id, raw?.name ?? id)
-  const sessionId = raw?.sessionId ?? ''
   menu.innerHTML = '<button type="button" role="menuitem" data-menu-action="open"' + (sessionId === '' ? ' disabled title="该成员没有绑定 DSH 会话"' : '') + '>打开会话</button>' +
     (row === undefined
       ? ''
@@ -783,21 +784,6 @@ function openMemberMenu(id, x, y) {
   menu.dataset.sessionId = sessionId
 }
 
-/** A temporary worker's menu: only "open session", bound to the worker's own Session (`worker-<ticketId>`). */
-function openWorkerMenu(sessionId, x, y) {
-  const menu = document.querySelector('#context-menu')
-  if (menu === null || sessionId === '') return
-  menu.innerHTML = '<button type="button" role="menuitem" data-menu-action="open">打开会话</button>'
-  menu.hidden = false
-  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - 176)) + 'px'
-  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - 176)) + 'px'
-  menu.querySelector('button[data-menu-action="open"]')?.focus()
-  // No member id: member-only actions can never target a temporary worker.
-  menu.dataset.memberId = ''
-  menu.dataset.memberName = ''
-  menu.dataset.sessionId = sessionId
-}
-
 function render() {
   if (!booted) return
   updateSummary()
@@ -810,7 +796,9 @@ function render() {
 async function load() {
   const request = ++boardRequest
   try {
-    const response = await fetch('board.json', { cache: 'no-store' })
+    // A bounded fetch keeps one stalled answer from wedging the poll: the guard flag is released and the next
+    // tick retries, so the ticket area cannot sit on a frozen snapshot forever.
+    const response = await fetch('board.json', { cache: 'no-store', signal: AbortSignal.timeout(20000) })
     if (request !== boardRequest) return
     if (response.ok) {
       const payload = await response.json()
@@ -820,6 +808,9 @@ async function load() {
         ? { ...board, main: payload.main, members: payload.members, degraded: payload.degraded }
         : payload
       if (board.main !== undefined && board.main !== null) main = board.main
+      // board.json carries the same temporary-worker rows as team.json, so this second source keeps the worker
+      // list converging even while the roster poll is slow or unreachable (the stale-list / missing-worker symptom).
+      if (Array.isArray(payload.workers)) temporaryWorkers = payload.workers
       degradedStreak = board.degraded !== null ? degradedStreak + 1 : 0
       sourceDown = degradedStreak >= 2
     } else {
@@ -843,7 +834,9 @@ async function loadTeam() {
   teamPolling = true
   const request = ++teamRequest
   try {
-    const response = await fetch('team.json', { cache: 'no-store' })
+    // Bounded like the board poll: a hung roster answer must not leave teamPolling latched true, which would freeze
+    // the temporary-worker list on its last snapshot (old workers stay, new ones never appear) until a reload.
+    const response = await fetch('team.json', { cache: 'no-store', signal: AbortSignal.timeout(20000) })
     if (request !== teamRequest) return
     if (!response.ok) {
       teamDown = true
@@ -1066,16 +1059,10 @@ document.querySelector('#context-menu')?.addEventListener('keydown', event => {
 
 document.addEventListener('contextmenu', event => {
   const element = event.target instanceof Element ? event.target : null
-  const worker = element?.closest('.temp-card[data-session-id]')
-  if (worker instanceof HTMLElement) {
-    event.preventDefault()
-    openWorkerMenu(worker.dataset.sessionId ?? '', event.clientX, event.clientY)
-    return
-  }
-  const card = element?.closest('.card[data-member-id]')
+  const card = element?.closest('.card[data-member-id], .temp-card[data-member-id]')
   if (!(card instanceof HTMLElement)) return
   event.preventDefault()
-  openMemberMenu(card.dataset.memberId ?? '', event.clientX, event.clientY)
+  openCardMenu(card, event.clientX, event.clientY)
 })
 
 document.addEventListener('keydown', event => {
@@ -1083,18 +1070,11 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && menu !== null && !menu.hidden) { closeMenu(); return }
   if ((event.key !== 'F10' || !event.shiftKey) && event.key !== 'ContextMenu') return
   const active = document.activeElement
-  const workerCard = active instanceof Element ? active.closest('.temp-card[data-session-id]') : null
-  if (workerCard instanceof HTMLElement) {
-    event.preventDefault()
-    const box = workerCard.getBoundingClientRect()
-    openWorkerMenu(workerCard.dataset.sessionId ?? '', box.right - 168, box.top + 24)
-    return
-  }
-  const card = active instanceof Element ? active.closest('.card[data-member-id]') : null
+  const card = active instanceof Element ? active.closest('.card[data-member-id], .temp-card[data-member-id]') : null
   if (!(card instanceof HTMLElement)) return
   event.preventDefault()
   const rect = card.getBoundingClientRect()
-  openMemberMenu(card.dataset.memberId ?? '', rect.right - 168, rect.top + 24)
+  openCardMenu(card, rect.right - 168, rect.top + 24)
 })
 
 document.addEventListener('click', event => {
@@ -1174,7 +1154,7 @@ document.querySelector('#refresh')?.addEventListener('click', event => {
 void load()
 void loadTeam()
 void loadAliases()
-/* board.json is polled every 3 s while visible; the /team roster keeps its own 3 s poll. */
+/* board.json is polled every 3 s while visible; the /team roster keeps its own 3 s poll, hidden-aware the same way. */
 let boardPollTimer = null
 let boardPolling = false
 async function pollBoard() {
@@ -1183,5 +1163,5 @@ async function pollBoard() {
   try { await load() } finally { boardPolling = false }
 }
 boardPollTimer = setInterval(() => { void pollBoard() }, 3000)
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollBoard() })
-setInterval(() => void loadTeam(), 3000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { void pollBoard(); void loadTeam() } })
+setInterval(() => { if (!document.hidden) void loadTeam() }, 3000)

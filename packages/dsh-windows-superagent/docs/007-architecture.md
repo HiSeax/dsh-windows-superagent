@@ -266,7 +266,7 @@ Each model request binds the Session to the current prompt revision. The revisio
   | Prompt versions | Prompts |
   | Effect rows | Effects |
   | Outbox receipts | The Outbox: the Engine's messages and Sources' `notify` go through its `send`, and its `reply` effects mark them |
-  | A health entry | The part that claimed it on the `HealthBoard` (`src/infra/health.ts`), which refuses a second claim: `runtime` the Runtime, which Passes report through, `evals` the Runtime after each pass, `models` Sessions, each effect kind Effects, `worker` the DshExecutor, a Source kind's entries the SourceRegistry for that kind's Source, `sync:<id>` Settings |
+  | A health entry | The part that claimed it on the `HealthBoard` (`src/infra/health.ts`), which refuses a second claim: `runtime` the Runtime, which Passes report through, `evals` the Runtime after each pass, `models` Sessions, each effect kind Effects, `worker` the DshExecutor, a Source kind's entries the SourceRegistry for that kind's Source, `sync:<id>` Settings, `idle-restart` and `session-sweep` the self-clean modules |
 
   A Source changes a Ticket only through `SourceContext.tickets.bindThread` and `threadClosed`, which call the Engine.
 - **Requests and facts.** A method that asks for something is named by an imperative verb and its object, such as `stopTicket` or `bindThread`, and may be refused; a method that records what an adapter did is named in the past tense, such as `assignmentStarted` or `deliveryFailed`. Each host receives the Engine as the role type it needs.
@@ -336,11 +336,14 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/app/context.ts` | The built-in prompt text, read from `prompts/`, and the transcript entries Sessions read |
 | `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
 | `src/app/sessions.ts` | Sessions, the decoration a teammate Session reads its brief from, and the report tool it answers with |
-| `src/app/team.ts` | `Team`: the persisted roster of teammates, each running in its own DSH Session, with the runtime add, edit, remove, list and message operations that need no restart; a row is `running` while its Session's turn or any direct child subagent still has an Agent, `idle` when loaded otherwise, and `stored` when not loaded |
+| `src/app/team.ts` | `Team`: the persisted roster of teammates, each running in its own DSH Session, with the runtime add, edit, remove, list and message operations that need no restart; a row is `running` while its Session's turn or any direct child subagent still has an Agent, `idle` when loaded otherwise, and `stored` when not loaded. `queueReport` persists the report and, when `wakeOnTeammateReport` is on, coalesces a ready/blocked delivery into one wake of an idle main Session |
 | `src/app/delivery.ts` | `AgentDelivery`: delivers a message to a DeepSeek Harness agent once per request id, also across a restored Session |
 | `src/app/local-sessions.ts` | `LocalSessions`: the host capability for a Source that channels a local DSH Session, delivering once per message id, reading a bounded history page, and reporting existence without activating the agent |
 | `src/app/boot-notice.ts` | The host-start self-check: its fixed message, the boot-derived request id that makes it once per host boot across a plugin reload, and the newest start line of the watchdog log |
-| `src/app/heartbeat.ts` | The periodic heartbeat: the six-part follow-up message (the four original parts plus every member's progress and the task-status tidy-up), the local active window and interval check, and the per-minute request id that makes it one message per time bucket |
+| `src/app/heartbeat.ts` | The idle-driven heartbeat: the six-part follow-up message (the four original parts plus every member's progress and the task-status tidy-up), the main Session's message-activity fold, the local active window and idle-interval check, and the per-minute request id that makes it one message per time bucket |
+| `src/app/selfclean/jobs-ring.ts` | `JobsRing`: frees the output a settled background job of the plugin's own Sessions still holds, trimmed to the configured retention without consuming the model cursor, on the settled event and a backstop sweep |
+| `src/app/selfclean/idle-restart.ts` | `IdleRestart`: samples the host RSS and, only when enabled, asks the loopback watchdog to restart an idle over-threshold host; off by default, it takes the same samples and reports a dry run |
+| `src/app/selfclean/session-sweep.ts` | `SessionSweep`: hides the Sessions a finished ticket leaves in view through the workspace registry's archive, shows them again when it resumes, and back-fills what no event delivered |
 | `src/app/retry-health.ts` | `RetryHealth`: which Sessions wait on a model budget retry, for the `models` health entry |
 | `src/app/role-models.ts` | Resolves the Eval and Executor models, and seeds a new Session with its role's model |
 | `src/app/assessment.ts` | The MasterAssessor, the assessment schema and the window `orchestrator_eval` answers |
@@ -353,6 +356,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/app/tools/main.ts` | The main Session's tools |
 | `src/app/tools/team.ts` | The main Session's team tools: list, add, update, remove and message a teammate on the live roster |
 | `src/app/tools/executor.ts` | An Executor Session's tools |
+| `src/app/tool-policy.ts` | `ToolPolicy`: role tool defaults, the live catalog of global and preset tools, real-name validation, volatile allow saves, and the wake-on-report switch |
 | `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
 | `src/app/api.ts` | `Api`, every route with its parameters, query, body and response, and the filters of the lists; it imports only types, so the panel bundles it |
 | `src/app/views/text.ts` | The two forms of a view's text: `preview`, plain text on one line, and `markdown` without HTML; `plain` and `readable` |
@@ -417,6 +421,8 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/client/rows.tsx` | The rows the pages share: a Ticket, a Thread and a Decision, a Thread's chip, and the folding of runs of automated messages |
 | `src/client/markdown.ts` | The Markdown subset of reports and questions, and the bare addresses in messages, as blocks and inline parts |
 | `src/client/text.ts` | Copy by key and the wording of domain values, reasons, senders and times |
+| `src/client/memory-watch.tsx` | The optional frame-overlay memory watchdog: workspace-scoped, fail-closed refresh prompt with a snooze, never automatic |
+| `src/client/role-tools.tsx` | The role-tool settings page: two allow columns, live catalog sources, mandatory tools, and explicit memory-write authorization |
 | `src/client/marks.ts` | The marks of the states the views classify: a Ticket's or a Thread's stage, a Source's state and a Decision's outcome, each as a dot, an icon, a tone and a label |
 | `src/client/locales.ts` | All copy in both languages, and the glossary of [001 Domain model](001-domain.md) |
 | `src/client/client.css`, `css.d.ts` | The panel's stylesheet, loaded as text |
@@ -436,7 +442,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `tests/weixin.spec.ts` | The Weixin Source on a fake HTTP transport: Trigger translation, the persisted long-poll cursor and its per-account reset, idempotent sends and their 24-hour window report, chunk retries, the `-14` re-login, poll failure health, the QR login (PNG and link files, saved credentials, an unscanned login), and the honest no-history reader |
 | `tests/weixin-media.spec.ts` | Weixin media on fake CDN and HTTP transports: the AES-128-ECB vector and key encodings, the `getuploadurl` request and ciphertext, the `upload_full_url` and legacy URLs, download and decrypt, the size limits and stored-media dedupe with its report-only cleanup, a pure-image message becoming a Trigger with a stored image, an unreadable picture kept as a Trigger naming its stage (`HTTP 403`, `缺少 aes_key`, `aes_key 解码`) with a sanitized log line, the AES-key field priority and encodings both references use, the legacy and `full_url` download URLs, the exact outbound wire envelope for a fixed key (AES-128-ECB/PKCS#7 body, padded `mid_size`, `base64(hex32)` `aes_key`), a null `upload_full_url` falling back to `upload_param`, upload-stage and send-stage failures on separate health entries, refusal of a non-image attachment, and the stale-token report |
 | `tests/boot-notice.spec.ts` | The host-start self-check: once per host boot and again after a restart, the same id across a reload, the switch, the message text and the watchdog's newest start line |
-| `tests/heartbeat.spec.ts` | The heartbeat: the active window including a wrap past midnight, the interval, one delivery per time bucket, the switch, and the six message parts with the three authorization modes, the two portfolio checks and the empty list |
+| `tests/heartbeat.spec.ts` | The heartbeat: the active window including a wrap past midnight, the idle interval after a direct user or assistant reply, plugin relays and other Sessions being ignored, one delivery per time bucket, the switch, and the six message parts with the three authorization modes, the two portfolio checks and the empty list |
 | `tests/commands.spec.ts` | CLI calls as the deployment's accounts, the Channels' answers, and repository-scoped GitHub calls |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
@@ -452,10 +458,13 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `tests/team.spec.ts` | The runtime team: the persisted roster, the Session each teammate runs in, add and adopt with their rollbacks, name and brief edits, removal through the archive set, messaging, and the state a loaded, stored or subagent-running Session reports |
 | `tests/followups.spec.ts` | A person's follow-up on a Ticket's Thread: its notice to the main Session, the tools that act on it, what a burst costs; a worker's hand-back and context follow, and the main Session's note |
 | `tests/health.spec.ts` | One health entry per part, each cleared by its own next success |
+| `tests/selfclean-jobs-ring.spec.ts`, `tests/selfclean-idle-restart.spec.ts`, `tests/selfclean-session-sweep.spec.ts` | The self-cleaning services: settled job rings reclaimed, the idle restart's dry run and its one request, and finished tickets' Sessions hidden and shown again |
 | `tests/delivery.spec.ts` | `AgentDelivery` |
 | `tests/retry-health.spec.ts`, `tests/role-models.spec.ts` | Model budget retries, and the models of the two roles |
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/tools.spec.ts` | The Sessions' tools: what `orchestrator_read` reads for each role, and the shapes and checks of the other main Session tools |
+| `tests/tool-policy.spec.ts`, `tests/tool-policy-service.spec.ts` | Role defaults, real-name catalog composition, unknown-name refusal, volatile settings saves and live Session re-decoration |
+| `tests/panel-role-tools.spec.tsx` | The two-column role-tool settings page, default eight/twenty state, mandatory report tool, checked memory-write save, and temporary catalog absence |
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |
 | `tests/http.spec.ts` | The same-origin and loopback checks, the status of each kind of failure, the body limit, path parameters and queries |
 | `tests/settings.spec.ts` | Settings saves that race a model or account check, a Policy sync that a save outran, and the refusals of the pause, a sync and a block |
@@ -471,7 +480,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `tests/client.spec.tsx`, `tests/navigation.spec.ts`, `tests/controls.spec.tsx` | The client plugin's registration and polling, Session navigation and route memory, the local controls, and the panel's imports, which have no cycle |
 | `tests/panel-overview.spec.tsx`, `panel-source.spec.tsx`, `panel-trigger.spec.tsx`, `panel-eval.spec.tsx`, `panel-execution.spec.tsx` | Each page of the panel, against a fake management API answered by route |
 | `tests/panel-settings.spec.tsx`, `panel-prompts.spec.tsx`, `panel-deployment.spec.tsx`, `panel-panel.spec.tsx` | The settings groups, drafts and history, the prompts, the Deployment page, and the panel's search, glossary and route memory |
-| `tests/draft.spec.ts`, `tests/prompt-config.spec.ts`, `tests/markdown.spec.ts`, `tests/marks.spec.ts` | Draft states, merges and the save bar's line; the prompt configuration by section and the line diff; the Markdown subset and its links; the mark of every state the views classify |
+| `tests/draft.spec.ts`, `tests/prompt-config.spec.ts`, `tests/markdown.spec.ts`, `tests/marks.spec.ts`, `tests/memory-watch.spec.ts` | Draft states, merges and the save bar's line; the prompt configuration by section and the line diff; the Markdown subset and its links; the mark of every state the views classify; the memory prompt's threshold, workspace scope and fail-closed conditions |
 | `tests/locales.spec.ts`, `tests/styles.spec.ts` | The copy in both languages, the stylesheet |
 | `tests/class-docs.spec.ts` | Every class in `src` has a JSDoc block before it |
 | `tests/docs.spec.ts` | Numbered documents link only to earlier ones, every local link resolves, no document has merge conflict markers, and this document's tables list every module and every test |
@@ -508,6 +517,7 @@ A generated column is computed from its row's JSON and is empty outside its set,
 | Session prompt history | `session-prompts:<session id>` |
 | Source state | Read positions such as `github-cursor:<number>`, PR CI fingerprints and seen Feishu-topic messages; keys begin with the kind or `thread-` plus a Thread key |
 | Display names | `source-labels:<source id>` |
+| Self-cleanup records | `selfclean-sweep:archived` (the Session ids the sweep hid, by ticket) and `selfclean-sweep:released` (those a person restored), written by `SessionSweep` |
 
 Dismissal is stored on its Decision. Input text is rendered from the Ticket when read, so neither needs a separate key-value record.
 
@@ -539,7 +549,7 @@ The team tools run on the live roster: `orchestrator_team_add` creates a Session
 
 Settings saves select `policy`, `eval`, `executor`, `pause`, or `source`; the last also names its Source id. A prompt save with `preview: true` composes text without saving.
 
-The main Session also has DeepSeek Harness's `skill`, `bash`, `read`, `read_image`, `job_output`, `job_list` and `job_kill`. Avoiding code reads is a prompt rule, not a tool restriction.
+The main Session's inherited DSH tools come from `orchestratorTools.allow` (`src/app/tool-policy.ts`). Its fresh-install default is the historical eight-tool list—`skill`, the platform shell, `read`, `read_image`, the three job tools and `ask_user_question`. The profile's preset now registers candidate web and file-search tools too, but those stay outside the default until a person selects them in Settings → Role tools.
 
 ### Presets and wait limits
 
@@ -564,7 +574,7 @@ Each Executor has six application tools:
 
 A hand-back returns `queued: false` if another Ticket still owns the message, or this Ticket never owned it. For example, a bot message went to Eval independently.
 
-The worker preset is defined in `cordis.patch.yml` and selected through `WORKER_PRESET`. `WORK_TOOLS` in `src/app/sessions.ts` retains available file, search, shell, job, web, skill, todo and subagent tools. Workers do not receive tools for asking or presenting to a person, changing the profile, scheduling work outside worker slots, starting or messaging other Sessions, or editing external documents. Tool calls are refused after the Ticket ends.
+The worker preset is defined in `cordis.patch.yml` and selected through `WORKER_PRESET`. `workerTools.allow` in `src/app/tool-policy.ts` supplies the live allow list; its fresh-install default is the historical twenty tools, filtered to names the Session actually inherits. Tool calls are refused after the Ticket ends. The Settings → Role tools page can expose every catalog tool, including `mcp__argo__*` and durable memory writes, while the Team page's deny mask remains a second subtraction for one teammate.
 
 ### Result shapes and assessment context
 

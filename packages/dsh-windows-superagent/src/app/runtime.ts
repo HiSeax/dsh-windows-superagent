@@ -16,7 +16,8 @@ import { lockSync } from 'proper-lockfile'
 import { Engine, key, reasonText, latestReport, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
 import { allowedSender, settingsPolicy } from '../policy.ts'
 import { deliverBootNotice, hostBootAt, lastBootLine, watchdogLog } from './boot-notice.ts'
-import { deliverHeartbeat, HEARTBEAT_TICK_MS, NO_HEARTBEAT } from './heartbeat.ts'
+import { planningRecovery, planningRecoveryLine } from './planning.ts'
+import { deliverHeartbeat, heartbeatActivityAt, HEARTBEAT_TICK_MS, NO_HEARTBEAT, type HeartbeatActivityEvent } from './heartbeat.ts'
 /** How often a failed setup probe is retried; one transient failure must not park the orchestrator until the next host restart. */
 const SETUP_RETRY_MS = 5 * 60_000
 import { SourceRegistry } from '../sources/registry.ts'
@@ -53,6 +54,10 @@ import { Team } from './team.ts'
 import type { ResourceHost } from './resources.ts'
 import { mainTools, type MainToolsHost } from './tools/main.ts'
 import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
+import { JobsRing, jobsRingConfigOf } from './selfclean/jobs-ring.ts'
+import { HEALTH_ENTRY as IDLE_RESTART_HEALTH, IdleRestart, idleRestartConfigOf } from './selfclean/idle-restart.ts'
+import { currentConfig as sessionSweepConfig, SessionSweep } from './selfclean/session-sweep.ts'
+import { ToolPolicy } from './tool-policy.ts'
 
 // Source plugins interact with dsh-windows-superagent exclusively through the `SourceHost` service interface.
 declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
@@ -103,6 +108,8 @@ export class Runtime extends Service implements SourceHost {
   readonly sessions: Sessions
   /** The deployment's team: a persisted roster of teammates, each running in its own DSH Session. */
   readonly team: Team
+  /** Live role tool allow lists and catalog, backed by the plugin's volatile Config. */
+  readonly toolPolicy: ToolPolicy
   readonly settings: Settings
   readonly executor: DshExecutor
   readonly assessor: MasterAssessor
@@ -119,8 +126,8 @@ export class Runtime extends Service implements SourceHost {
   private readonly bootNotice: boolean = false
   /** The heartbeat's settings; the plugin entry sets them from its configuration. */
   private readonly heartbeatConfig: HeartbeatConfig
-  /** When the last heartbeat was delivered in this process, so the interval counts from the message, not the tick. */
-  private lastHeartbeatAt?: Date
+  /** When the main Session last had a human or assistant message; the idle interval counts from it, not from a heartbeat. */
+  private lastActivityAt?: Date
   /** DSH Sessions a Source kind may channel, such as the local Session Source. */
   readonly dshSessions: SourceSessions
   private readonly sourceLinks = new TextCache(200_000)
@@ -137,6 +144,10 @@ export class Runtime extends Service implements SourceHost {
   private readonly toolHost: MainToolsHost & ExecutorToolsHost
   /** Non-zero while a main-Session tool is executing an Engine command, suppressing self-triggered domain event notices. */
   private quiet = 0
+  /** The plugin's self-cleaning services, installed once setup succeeds and disposed with the Runtime. */
+  private jobsRing?: JobsRing
+  private idleRestart?: IdleRestart
+  private sessionSweep?: SessionSweep
   constructor(ctx: Context, readonly machine: Machine, restart: () => void, options: { bootNotice?: boolean; heartbeat?: HeartbeatConfig } = {}) {
     super(ctx, 'orchestrator')
     this.bootNotice = options.bootNotice ?? false
@@ -161,6 +172,17 @@ export class Runtime extends Service implements SourceHost {
         () => join(machine.stateDir, 'prompt-archive'))
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
+      const storedActivity = store.get(KV.runtime.activityAt)
+      const restored = storedActivity === undefined ? undefined : new Date(storedActivity)
+      this.lastActivityAt = restored !== undefined && Number.isFinite(restored.getTime()) ? restored : undefined
+      // A direct person message or the main Session's reply resets the idle clock; plugin relays and other Sessions do not.
+      // Persisting the instant keeps the wait meaningful across a host restart.
+      this.disposers.push(ctx.on('session/event', (session, event) => {
+        const next = heartbeatActivityAt(this.lastActivityAt, session.id, masterId, event as unknown as HeartbeatActivityEvent)
+        if (next === this.lastActivityAt) return
+        this.lastActivityAt = next
+        if (next) store.set(KV.runtime.activityAt, next.toISOString())
+      }))
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
       const board = this.board
       const effects = this.effects = new Effects(store, board)
@@ -174,15 +196,18 @@ export class Runtime extends Service implements SourceHost {
       const links: LinkHost = { store, links: this.sourceLinks, commands, sources, lifetime: this.lifetime }
       const link = (trigger: Trigger, signal?: AbortSignal) => sourceLink(links, trigger, signal)
       const environment = (ticket: Ticket) => this.ticketEnvironment(ticket)
-      const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, context: ctx,
+      const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, stateDir: machine.stateDir, context: ctx,
         promptVersion: id => this.sessions.promptVersion(id), mayRead: (id, revision) => this.sessions.mayRead(id, revision),
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
       const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
         closing: () => this.closing(), environment,
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent),
+        toolAllow: role => role === 'orchestrator' ? machine.orchestratorTools.allow.get() : machine.workerTools.allow.get(),
         teammate: id => this.team.brief(id), team: () => this.team })
-      this.team = new Team({ context: ctx, store, stateDir: machine.stateDir, sessions, failedReplies: () => store.receipts.failedReplies() })
+      this.team = new Team({ context: ctx, store, stateDir: machine.stateDir, sessions, masterId,
+        wakeOnTeammateReport: () => machine.wakeOnTeammateReport.get(), failedReplies: () => store.receipts.failedReplies() })
+      this.toolPolicy = new ToolPolicy(ctx, machine, () => sessions.refreshToolPolicies())
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
       this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
         sourceHost: this, setup, requestPass: () => { this.passes.request() } })
@@ -226,6 +251,9 @@ export class Runtime extends Service implements SourceHost {
               timer.unref()
             }
           }
+          // Hide the Sessions a finished ticket leaves in view, and show them again once it resumes.
+          if (event.type === 'ticket.ended') void this.sessionSweep?.onTicketEnded(event.data.ticketId)
+          else if (event.type === 'ticket.resumed') void this.sessionSweep?.onTicketResumed(event.data.ticketId)
         } })
       // Update the `evals` health entry on every pass if an evaluation failed as unavailable within the last hour.
       const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })
@@ -300,6 +328,52 @@ export class Runtime extends Service implements SourceHost {
     this.startupDone = true
     this.sessions.install()
     this.executor.install()
+    // Self-cleanup: reclaim a settled job's output ring, restart an idle over-threshold host (a dry run unless enabled),
+    // and hide the Sessions a finished ticket leaves in view.
+    this.jobsRing = new JobsRing({
+      jobs: () => this.ctx.get('jobs'),
+      owns: owner => owner === this.masterId || (owner?.startsWith('worker-') ?? false),
+      owners: () => [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))],
+      config: jobsRingConfigOf(this.machine),
+      lifetime: this.lifetime,
+      warn: message => this.ctx.logger.warn('%s', message),
+    })
+    this.jobsRing.install()
+    this.idleRestart = new IdleRestart({
+      agents: () => this.ctx.agents.list().map(agent => ({ id: agent.id, status: agent.status,
+        pending: agent.inbox.nextTurn.length + agent.inbox.nextStep.length })),
+      sessions: async () => (await this.ctx.sessionController.list({}, AbortSignal.timeout(5_000))).items
+        .map(item => ({ id: item.sessionId, running: item.running })),
+      jobs: () => {
+        const jobs = this.ctx.get('jobs') as { list(): readonly { id: string; status: string }[] } | undefined
+        return jobs?.list() ?? []
+      },
+      activeTickets: () => this.store.tickets.active().map(ticket => ticket.id),
+      rss: () => process.memoryUsage().rss,
+      fetch: (url, init) => fetch(url, init),
+      flush: () => this.ctx.sessionPersistence.flush(),
+      config: idleRestartConfigOf(this.machine.idleRestart),
+      health: this.board.claim(IDLE_RESTART_HEALTH, { state: 'ready', detail: 'Host RSS is sampled; auto restart is off by default' }),
+      lifetime: this.lifetime,
+      warn: message => this.ctx.logger.warn('%s', message),
+      info: message => this.ctx.logger.info('%s', message),
+    })
+    this.idleRestart.install()
+    this.sessionSweep = new SessionSweep({
+      workspace: this.ctx.workspaceRegistry,
+      sessions: {
+        descendants: async worker => {
+          const subagents = this.ctx.get('subagents') as { listDescendants?(root: SessionId, signal?: AbortSignal): Promise<readonly { id: string }[]> } | undefined
+          if (!subagents?.listDescendants) throw new Error('the subagent catalog is not available')
+          return (await subagents.listDescendants(worker as SessionId, AbortSignal.timeout(5_000))).map(entry => String(entry.id))
+        },
+      },
+      store: this.store,
+      health: this.board.claim('session-sweep', { state: 'ready', detail: 'Finished tickets\' Sessions are hidden as their tickets end' }),
+      logger: this.ctx.logger,
+      config: () => sessionSweepConfig(this.machine.sessionSweep),
+    })
+    this.sessionSweep.install()
     bootTrace(this.machine.stateDir, 'startup: ensure begin', this.masterId)
     try {
       await this.sessions.ensure(this.masterId, this.machine.stateDir, 'dsh-windows-superagent orchestrator', 'orchestrator')
@@ -325,7 +399,9 @@ export class Runtime extends Service implements SourceHost {
    */
   private async announceBoot(): Promise<void> {
     if (!this.bootNotice) return
+    const recovery = await Promise.all(this.store.tickets.active().map(ticket => planningRecovery(ticket)))
     await deliverBootNotice({ enabled: true, masterId: this.masterId, bootAt: this.bootAt, watchdog: lastBootLine(watchdogLog()),
+      recovery: recovery.map(planningRecoveryLine),
       deliver: (requestId, text) => { this.sessions.relay(requestId, text) } })
   }
   /**
@@ -353,22 +429,23 @@ export class Runtime extends Service implements SourceHost {
     this.setupRetryTimer = timer
     this.disposers.push(() => { clearInterval(timer) })
   }
-  /** Delivers one heartbeat when it is due and remembers the instant, so the next one waits a whole interval. */
+  /** Delivers one heartbeat after the configured idle period and remembers nothing about delivery: message activity is the clock. */
   private async heartbeatTick(): Promise<void> {
     if (this.closing() || !this.heartbeatConfig.enabled) return
     const at = new Date()
     try {
       const requestId = await deliverHeartbeat({ config: this.heartbeatConfig, masterId: this.masterId, now: at,
-        lastAt: this.lastHeartbeatAt, deliver: (requestId, text) => { this.sessions.relay(requestId, text) } })
-      if (requestId) this.lastHeartbeatAt = at
+        lastActivityAt: this.lastActivityAt, deliver: (requestId, text) => { this.sessions.relay(requestId, text) } })
+      // Do not touch the idle clock here: the relay and the main Session's answer will arrive as session events.
+      void requestId
     } catch (error) {
       this.ctx.logger.warn('dsh-windows-superagent could not deliver its heartbeat: %s', String(error))
     }
   }
   private httpHost(): HttpHost {
     const runtime = this
-    const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
-    return { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks,
+    const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes, team, toolPolicy } = this
+    return { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, team, toolPolicy,
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get githubProblem() { return setup.githubProblem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
@@ -387,6 +464,7 @@ export class Runtime extends Service implements SourceHost {
       // The workers' jobs and subagents stop too: their ends would start worker turns without the tool limits released below.
       await this.executor.shutdown()
       this.executor.dispose()
+      this.jobsRing?.dispose(); this.idleRestart?.dispose(); this.sessionSweep?.dispose()
       this.sessions.dispose()
       for (const dispose of this.disposers.reverse()) dispose()
       await this.ctx.sessionPersistence.flush()

@@ -7,6 +7,9 @@ import type { OverviewView } from './views/overview.ts'
 import type { SettingsView } from './views/settings.ts'
 import type { SourceStatusView } from './views/sources.ts'
 import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } from './views/threads.ts'
+import type { TeamAudit, TeamToolInfo, TeamToolsPolicy, TeammateRow, TeamStatus } from './team.ts'
+import type { PlanningAudit } from './planning.ts'
+import type { ToolCatalogView, ToolPolicyView } from './tool-policy.ts'
 import type { TicketListView } from './views/tickets.ts'
 
 export const TICKET_FILTERS = ['open', 'person', 'working', 'idle', 'ended'] as const
@@ -22,6 +25,19 @@ export interface Api {
   'GET overview': { response: OverviewView }
   'GET search': { query: { q: string }; response: SearchView }
   'GET sources': { response: SourceStatusView[] }
+  'GET team': { response: { teammates: TeammateRow[]; status: TeamStatus; audit: TeamAudit[] } }
+  'POST team': { body: { name: string; role: string; brief?: string; sessionId?: string }; response: { teammate: TeammateRow } }
+  'PUT team/:id': { body: { name?: string; role?: string; brief?: string }; response: { teammate: TeammateRow } }
+  'DELETE team/:id': { response: { removed: { id: string; name: string; sessionId: string; archived: boolean } } }
+  'POST team/:id/message': { body: { text: string; mode?: 'queue' | 'steer' }; response: { id: string; sessionId: string; mode: 'queue' | 'steer' } }
+  'GET orchestrator/tools': { response: ToolPolicyView }
+  'PUT orchestrator/tools': { body: { orchestrator: string[]; worker: string[]; wakeOnTeammateReport?: boolean; revision?: number }; response: ToolPolicyView }
+  'GET orchestrator/tools/surface': { query?: { session?: string }; response: { sessionId: string; tools: string[] } }
+  'GET orchestrator/tools/catalog': { response: ToolCatalogView }
+  'GET team/:id/tools': { response: { available: TeamToolInfo[]; deny: string[]; mandatory: readonly string[] } }
+  'GET planning-audit': { response: PlanningAudit }
+  'PUT team/:id/tools': { body: { deny: string[] }; response: { teammate: TeammateRow; policy: TeamToolsPolicy | null } }
+  'POST team/:id/tools': { body: { tool: string; enabled: boolean }; response: { teammate: TeammateRow; policy: TeamToolsPolicy | null } }
   'GET settings': { response: SettingsView }
   'POST sources/:id/labels': { response: { added: string[] } }
   'GET threads': { query?: Paged & { filter?: ThreadFilter }; response: ThreadListView }

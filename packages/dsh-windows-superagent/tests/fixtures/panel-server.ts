@@ -21,6 +21,10 @@ import { feishuKind } from '../../src/sources/feishu.ts'
 import { githubKind } from '../../src/sources/github.ts'
 import type { Health } from '../../src/sources/host.ts'
 import type { SourceKind } from '../../src/sources/kind.ts'
+import type { TeamAudit, TeamToolInfo, TeammateRow, TeamStatus } from '../../src/app/team.ts'
+import type { PlanningAudit } from '../../src/app/planning.ts'
+import type { ToolCatalogView, ToolPolicyView } from '../../src/app/tool-policy.ts'
+import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS } from '../../src/app/tool-policy.ts'
 import { testDeployment } from './deployment.ts'
 
 export const MEMBER = 'ou_alice'
@@ -81,12 +85,21 @@ export const problemOf = (code: SetupCode, values: Record<string, string> = {}) 
 // The kinds' configurations differ, and the fake reads them only as the records the views carry.
 const KINDS = [feishuKind, githubKind] as unknown as SourceKind[]
 export const MACHINE = { stateDir: '/srv/dsh-windows-superagent', promptMaxChars: 100000, admissionContextMaxPages: 10,
-  admissionContextTimeoutMs: 15000 }
+  admissionContextTimeoutMs: 15000, jobsRingEnabled: true, idleRestartEnabled: false, sessionSweepEnabled: true }
 
 type Settings = ReturnType<typeof SettingsSchema.parse>
 export interface PanelServer {
   joined?: Record<string, string>; joining?: Record<string, string>
   joinError?: string
+  teammates: TeammateRow[]
+  teamStatus: TeamStatus
+  teamAudit: TeamAudit[]
+  /** The tool catalog `GET team/:id/tools` offers; each teammate's `tools.denied` is the current mask. */
+  teamTools: TeamToolInfo[]
+  /** Role tool allow lists and catalog served by the role-tools settings page. */
+  roleTools: { orchestrator: string[]; worker: string[]; wakeOnTeammateReport: boolean }
+  roleToolsRevision: number
+  roleToolsCatalog: ToolCatalogView['tools']
   settings: Settings; revisions: Record<string, number>
   prompts: PromptsView
   tickets: { open: TicketRow[]; ended: TicketRow[] }; ticketDetails: Record<string, TicketPageView>
@@ -248,6 +261,21 @@ function initial(): PanelServer {
   const defaults = { revision: 0, previousRevision: null, savedAt: '', source: 'defaults' }
   return {
     health: {}, down: false, pending: 0, opened: [], requests: [], misuse: [], queued: new Set(), dropped: [], failing: [],
+    teammates: [{ id: 't-1', name: '审计员', role: '只读审计', state: 'idle', sessionId: 'teammate-1',
+      tools: { count: 3, hasReport: true, denied: [] }, updatedAt: '2026-11-25T00:00:00Z' }],
+    teamStatus: { lastWakeAt: null, pendingReports: 0, failedReplies: 0, workers: [] },
+    teamAudit: [],
+    teamTools: [{ name: 'pwsh', description: 'Run a PowerShell command' }, { name: 'read', description: 'Read a file' },
+      { name: 'web_search', description: 'Search the web' }],
+    roleTools: { orchestrator: [...DEFAULT_ORCHESTRATOR_TOOLS], worker: [...DEFAULT_WORKER_TOOLS], wakeOnTeammateReport: true }, roleToolsRevision: 7,
+    roleToolsCatalog: [
+      ...[...DEFAULT_ORCHESTRATOR_TOOLS, ...DEFAULT_WORKER_TOOLS, 'mcp__argo__argo_search', 'mnemon_recall', 'mnemon_remember',
+        'orchestrator_team_report'].filter((name, index, names) => names.indexOf(name) === index).map(name => ({
+        name, description: `${name} tool`, source: 'global' as const,
+        write: ['mnemon_remember', 'mnemon_runtime_memory', 'mnemon_document_create', 'mnemon_document_manage'].includes(name),
+        defaultFor: [...DEFAULT_ORCHESTRATOR_TOOLS.includes(name) ? ['orchestrator' as const] : [],
+          ...DEFAULT_WORKER_TOOLS.includes(name) ? ['worker' as const] : []],
+      }))],
     setup: { machine: MACHINE, problem: null, githubProblem: null, feishuProblem: null,
       accounts: { repository: 'acme/widgets', agent: 'agent-bot', feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
         name: 'Widgets Bot' } } },
@@ -288,6 +316,8 @@ type Route<K extends keyof Api> = { query?: readonly Query<K>[]; answer: (reques
 const page = <T>(items: T[]) => ({ items, total: items.length, next_offset: null })
 const ticketOf = (id: string) =>
   [...server.tickets.open, ...server.person, ...server.tickets.ended].find(ticket => ticket.id === id) ?? server.ticketDetails[id]
+const teamAudit = (action: TeamAudit['action'], member: { id: string; name: string }, detail?: string) =>
+  server.teamAudit.unshift({ at: new Date().toISOString(), action, memberId: member.id, name: member.name, ...(detail ? { detail } : {}) })
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
@@ -299,6 +329,84 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     return { tickets: [], threads: server.search.threads, items: server.search.items.filter(item => item.preview.includes(q)) }
   } },
   'GET sources': { answer: sourceStatuses },
+  'GET team': { answer: () => ({ teammates: server.teammates, status: server.teamStatus, audit: server.teamAudit }) },
+  'GET orchestrator/tools': { answer: (): ToolPolicyView => ({ ...server.roleTools,
+    defaults: { orchestrator: DEFAULT_ORCHESTRATOR_TOOLS, worker: DEFAULT_WORKER_TOOLS },
+    mandatory: ['orchestrator_team_report'], revision: server.roleToolsRevision }) },
+  'PUT orchestrator/tools': { body: true, answer: ({ body }) => {
+    if (body.revision !== undefined && body.revision !== server.roleToolsRevision) return refuse(409, 'Tool policy changed. Reload before saving.')
+    server.roleTools = { orchestrator: [...body.orchestrator], worker: [...body.worker],
+      wakeOnTeammateReport: body.wakeOnTeammateReport ?? server.roleTools.wakeOnTeammateReport }
+    server.roleToolsRevision++
+    return { ...server.roleTools, defaults: { orchestrator: DEFAULT_ORCHESTRATOR_TOOLS, worker: DEFAULT_WORKER_TOOLS },
+      mandatory: ['orchestrator_team_report'], revision: server.roleToolsRevision }
+  } },
+  'GET orchestrator/tools/catalog': { answer: (): ToolCatalogView => ({ tools: server.roleToolsCatalog,
+    mandatory: ['orchestrator_team_report'], defaults: { orchestrator: DEFAULT_ORCHESTRATOR_TOOLS, worker: DEFAULT_WORKER_TOOLS } }) },
+  'GET orchestrator/tools/surface': { query: ['session'], answer: ({ query }) => ({ sessionId: query.session ?? 'master',
+    tools: server.roleToolsCatalog.map(tool => tool.name).sort() }) },
+  'GET planning-audit': { answer: () => ({
+    generatedAt: new Date().toISOString(), activeTickets: 0, fileSlots: 0, missingFiles: 0, emptyFiles: 0,
+    missingRate: 0, emptyRate: 0, notesKnown: 0, notesUnknown: 0, tickets: [],
+  } as PlanningAudit) },
+  'POST team': { body: true, answer: ({ body }) => {
+    const now = new Date().toISOString()
+    const teammate: TeammateRow = { id: `t-${server.teammates.length + 1}`, name: body.name, role: body.role,
+      state: 'stored', sessionId: body.sessionId ?? `teammate-${server.teammates.length + 1}`,
+      tools: { count: 0, hasReport: false, denied: [] }, updatedAt: now,
+      ...(body.brief ? { brief: body.brief } : {}) }
+    server.teammates.push(teammate)
+    teamAudit('add', teammate)
+    return { teammate }
+  } },
+  'PUT team/:id': { body: true, answer: ({ params, body }) => {
+    const teammate = server.teammates.find(item => item.id === params.id)
+    if (!teammate) return refuse(404, 'Teammate not found')
+    Object.assign(teammate, body, { updatedAt: new Date().toISOString() })
+    teamAudit('update', teammate, Object.keys(body).join(', '))
+    return { teammate }
+  } },
+  'DELETE team/:id': { answer: ({ params }) => {
+    const index = server.teammates.findIndex(item => item.id === params.id)
+    if (index < 0) return refuse(404, 'Teammate not found')
+    const [removed] = server.teammates.splice(index, 1)
+    teamAudit('remove', removed!)
+    return { removed: { id: removed!.id, name: removed!.name, sessionId: removed!.sessionId!, archived: true } }
+  } },
+  'POST team/:id/message': { body: true, answer: ({ params, body }) => {
+    const teammate = server.teammates.find(item => item.id === params.id)
+    if (!teammate) return refuse(404, 'Teammate not found')
+    teamAudit('message', teammate, body.mode ?? 'queue')
+    return { id: teammate.id, sessionId: teammate.sessionId!, mode: body.mode ?? 'queue' }
+  } },
+  'GET team/:id/tools': { answer: ({ params }) => {
+    const teammate = server.teammates.find(item => item.id === params.id)
+    if (!teammate) return refuse(404, 'Teammate not found')
+    const known = new Set(server.teamTools.map(tool => tool.name))
+    const available = [...server.teamTools, ...teammate.tools.denied.filter(name => !known.has(name)).map(name => ({ name }))]
+    return { available, deny: [...teammate.tools.denied], mandatory: ['orchestrator_team_report'] }
+  } },
+  'PUT team/:id/tools': { body: true, answer: ({ params, body }) => {
+    const teammate = server.teammates.find(item => item.id === params.id)
+    if (!teammate) return refuse(404, 'Teammate not found')
+    const known = new Set(server.teamTools.map(tool => tool.name))
+    const unknown = body.deny.filter(name => !known.has(name))
+    if (unknown.length > 0) return refuse(400, `Unknown tools for ${teammate.name}: ${unknown.join(', ')}`,
+      { code: 'unknownTeammateTool', values: { name: teammate.name, tools: unknown.join(', ') } })
+    teammate.tools = { ...teammate.tools, denied: [...new Set(body.deny)].sort() }
+    teammate.updatedAt = new Date().toISOString()
+    teamAudit('update', teammate, teammate.tools.denied.length > 0 ? `tools: deny ${teammate.tools.denied.join(', ')}` : 'tools: preset default')
+    return { teammate, policy: teammate.tools.denied.length > 0 ? { deny: teammate.tools.denied, updatedAt: teammate.updatedAt } : null }
+  } },
+  'POST team/:id/tools': { body: true, answer: ({ params, body }) => {
+    const teammate = server.teammates.find(item => item.id === params.id)
+    if (!teammate) return refuse(404, 'Teammate not found')
+    const deny = body.enabled ? teammate.tools.denied.filter(name => name !== body.tool) : [...teammate.tools.denied, body.tool]
+    teammate.tools = { ...teammate.tools, denied: [...new Set(deny)].sort() }
+    teammate.updatedAt = new Date().toISOString()
+    teamAudit('update', teammate, teammate.tools.denied.length > 0 ? `tools: deny ${teammate.tools.denied.join(', ')}` : 'tools: preset default')
+    return { teammate, policy: teammate.tools.denied.length > 0 ? { deny: teammate.tools.denied, updatedAt: teammate.updatedAt } : null }
+  } },
   'GET settings': { answer: settingsView },
   'POST sources/:id/labels': { answer: () => {
     // Label refresh failures come from the bot CLI and are returned verbatim.
@@ -480,7 +588,14 @@ export function fakeForm(writable = true, accept = true) {
       mutations.push({ ops, revision })
       if (!accept || revision !== snapshot.revision) return false
       const value = { ...snapshot.value }
-      for (const op of ops) { if (op.op === 'set') value[op.path[0]!] = op.value; else delete value[op.path[0]!] }
+      for (const op of ops) {
+        // A path may run into a block (`idleRestart.enabled`); clone the blocks along it so the previous snapshot stays untouched.
+        const path = op.path.map(String)
+        let node = value
+        for (const key of path.slice(0, -1)) node = node[key] = { ...(node[key] as object | undefined) }
+        const last = path.at(-1)!
+        if (op.op === 'set') node[last] = op.value; else delete node[last]
+      }
       snapshot = { ...snapshot, value, revision: snapshot.revision! + 1 }
       notify()
       return true

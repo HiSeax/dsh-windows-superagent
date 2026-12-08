@@ -10,6 +10,7 @@ import { PromptConflict, SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, b
   from './prompts.ts'
 import { policyVersion } from '../policy.ts'
 import { SettingsConflict, type Settings } from './settings.ts'
+import { ToolPolicyError } from './tool-policy.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 import { UserError, type EngineForPeople, type Ticket } from '../core/index.ts'
 import type { Deployment, Machine } from '../deployment.ts'
@@ -17,6 +18,8 @@ import type { DshExecutor } from '../executor/dsh.ts'
 import type { Health } from '../sources/host.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import type { Sessions } from './sessions.ts'
+import type { Team } from './team.ts'
+import type { ToolPolicy } from './tool-policy.ts'
 import type { Store } from './store.ts'
 import type { TextCache } from './cache.ts'
 import type { LinkTarget, ViewHost } from './views/records.ts'
@@ -26,6 +29,7 @@ import { overview } from './views/overview.ts'
 import { settingsView } from './views/settings.ts'
 import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
+import { planningAudit } from './planning.ts'
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
 
 export interface HttpHost {
@@ -35,6 +39,8 @@ export interface HttpHost {
   readonly sources: SourceRegistry
   readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'preview' | 'save' | 'revert' | 'defaultChanged'>
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery'>
+  readonly team: Pick<Team, 'list' | 'add' | 'update' | 'remove' | 'message' | 'status' | 'audit' | 'tools' | 'updateTools'>
+  readonly toolPolicy: Pick<ToolPolicy, 'view' | 'catalog' | 'save' | 'surface'>
   readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
   readonly engine: EngineForPeople
   readonly executor: Pick<DshExecutor, 'activeCount'>
@@ -88,12 +94,17 @@ function failure(error: unknown): [number, Record<string, unknown>] {
   if (error instanceof RouteError) return [error.status, { error: error.message }]
   if (error instanceof UserError) return [error.missing ? 404 : 400, { error: error.message, code: error.code, values: error.values }]
   if (error instanceof SettingsConflict || error instanceof PromptConflict) return [409, { error: error.message }]
+  if (error instanceof ToolPolicyError) return [error.code === 'tool-policy/conflict' ? 409 : error.code === 'tool-policy/unavailable' ? 503 : 400,
+    { error: error.message, code: error.code }]
   return [500, { error: error instanceof Error ? error.message : String(error) }]
 }
 
-function machineView({ stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs }: Machine) {
+function machineView({ stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs, jobsRingEnabled, idleRestart,
+  sessionSweep }: Machine) {
   return { stateDir, promptMaxChars: promptMaxChars.get(), admissionContextMaxPages: admissionContextMaxPages.get(),
-    admissionContextTimeoutMs: admissionContextTimeoutMs.get() }
+    admissionContextTimeoutMs: admissionContextTimeoutMs.get(),
+    // The three self-clean switches, live, so the Deployment settings show them even where DSH serves no configuration form.
+    jobsRingEnabled: jobsRingEnabled.get(), idleRestartEnabled: idleRestart.enabled.get(), sessionSweepEnabled: sessionSweep.enabled.get() }
 }
 function setupView(runtime: HttpHost) {
   const resolved = runtime.configured() ? runtime.deployment : undefined
@@ -113,6 +124,10 @@ const views = (runtime: HttpHost): ViewHost => ({ store: runtime.store, sources:
 const setupState = (runtime: HttpHost): SetupState => ({ deployment: runtime.configured() ? runtime.deployment : undefined,
   problem: runtime.setupProblem, githubProblem: runtime.githubProblem, feishuProblem: runtime.feishuProblem })
 export type StateView = ReturnType<typeof stateView>
+/** The team-management panel's live roster and wake/report health; read from the same Team the main Session tools use. */
+async function teamView(runtime: HttpHost) {
+  return { teammates: await runtime.team.list(), status: runtime.team.status(), audit: runtime.team.audit() }
+}
 /** Builds a ticket's detail view; `environment` is empty while waiting for setup because it requires the resolved deployment. */
 function ticketPage(runtime: HttpHost, id: string) {
   const detail = ticketDetail(views(runtime), id), ticket = runtime.store.tickets.get(id)
@@ -147,6 +162,18 @@ const count = z.coerce.number().int().nonnegative()
 const PromptsQuery = z.object({ revision: count.optional(), offset: count.default(0) })
 const SourceBlock = z.templateLiteral(['source:', z.string().regex(/^[a-z][a-z0-9-]*$/)])
 const SettingsBlockSchema = z.union([z.enum(['policy', 'eval', 'executor']), SourceBlock])
+const TeamName = z.string().trim().min(1).max(40)
+const TeamRole = z.string().trim().min(1).max(200)
+const TeamBrief = z.string().trim().max(4000)
+const TeamAdd = z.object({ name: TeamName, role: TeamRole, brief: TeamBrief.optional(),
+  sessionId: z.string().trim().min(1).max(200).optional() }).strict()
+const TeamUpdate = z.object({ name: TeamName.optional(), role: TeamRole.optional(), brief: TeamBrief.optional() }).strict()
+const TeamMessage = z.object({ text: z.string().trim().min(1).max(20000), mode: z.enum(['queue', 'steer']).default('queue') }).strict()
+const TeamToolsPut = z.object({ deny: z.array(z.string().trim().min(1).max(200)).max(500) }).strict()
+const RoleToolsPut = z.object({ orchestrator: z.array(z.string().trim().min(1).max(200)).max(500),
+  worker: z.array(z.string().trim().min(1).max(200)).max(500), wakeOnTeammateReport: z.boolean().optional(),
+  revision: z.number().int().nonnegative().optional() }).strict()
+const TeamToolToggle = z.object({ tool: z.string().trim().min(1).max(200), enabled: z.boolean() }).strict()
 const SaveRequest = z.object({ value: z.unknown(), revision: z.number().int().nonnegative() })
 
 function routes(runtime: HttpHost): Routes {
@@ -159,6 +186,27 @@ function routes(runtime: HttpHost): Routes {
       executorLoad(store, runtime.executor.activeCount()), runtime.setupProblem ?? runtime.githubProblem ?? runtime.feishuProblem),
     'GET search': ({ query }) => search(views(runtime), query.q ?? '', runtime.sourceLinks),
     'GET sources': () => sourcesStatus(views(runtime), runtime.health, setupState(runtime)),
+    'GET team': () => teamView(runtime),
+    'GET orchestrator/tools': () => runtime.toolPolicy.view(),
+    'PUT orchestrator/tools': async ({ body }) => runtime.toolPolicy.save(RoleToolsPut.parse(await body())),
+    'GET orchestrator/tools/catalog': () => runtime.toolPolicy.catalog(),
+  'GET orchestrator/tools/surface': async ({ query }) => runtime.toolPolicy.surface(query.session ?? runtime.masterId),
+    'POST team': async ({ body }) => ({ teammate: await runtime.team.add(TeamAdd.parse(await body())) }),
+    'PUT team/:id': async ({ params, body }) => ({ teammate: await runtime.team.update(params.id, TeamUpdate.parse(await body())) }),
+    'DELETE team/:id': async ({ params }) => ({ removed: await runtime.team.remove(params.id) }),
+    'POST team/:id/message': async ({ params, body }) => {
+      const message = TeamMessage.parse(await body())
+      return runtime.team.message(params.id, message.text, message.mode)
+    },
+    'GET team/:id/tools': async ({ params }) => runtime.team.tools(params.id),
+    'GET planning-audit': async () => planningAudit(store.tickets.active()),
+    'PUT team/:id/tools': async ({ params, body }) => runtime.team.updateTools(params.id, TeamToolsPut.parse(await body()).deny),
+    'POST team/:id/tools': async ({ params, body }) => {
+      const toggle = TeamToolToggle.parse(await body())
+      const current = await runtime.team.tools(params.id)
+      const deny = toggle.enabled ? current.deny.filter(name => name !== toggle.tool) : [...current.deny, toggle.tool]
+      return runtime.team.updateTools(params.id, deny)
+    },
     'GET settings': () => settingsView(store, runtime.sources, runtime.health, setupState(runtime), runtime.machine.stateDir),
     'POST sources/:id/labels': ({ params }) => runtime.settings.refreshLabels(params.id),
     'GET threads': ({ query }) => {

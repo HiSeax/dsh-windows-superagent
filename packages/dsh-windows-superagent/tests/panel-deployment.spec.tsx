@@ -30,6 +30,35 @@ it('saves this machine\'s settings in the Deployment settings through DSH\'s con
   expect(field<HTMLInputElement>(zh.deploymentContextTimeout).value).toBe('20000')
 })
 
+it('saves the three self-clean switches through DSH\'s configuration form, each at its own path, without a restart', async () => {
+  const { form, mutations } = fakeForm()
+  server.form = form
+  at({ page: 'settings', query: { group: 'deployment' } })
+  await mount()
+  const toggle = (label: string) => document.querySelector<HTMLElement>(`[role="switch"][aria-label="${label}"]`)!
+  const on = (label: string) => toggle(label).getAttribute('aria-checked')
+  // The idle restart is the only one that starts off.
+  expect([on(zh.deploymentJobsRing), on(zh.deploymentIdleRestart), on(zh.deploymentSessionSweep)]).toEqual(['true', 'false', 'true'])
+  await click(toggle(zh.deploymentIdleRestart))
+  await click(toggle(zh.deploymentJobsRing))
+  await click(zh.save)
+  expect(mutations).toEqual([{ revision: 1, ops: [{ op: 'set', path: ['jobsRingEnabled'], value: false },
+    { op: 'set', path: ['idleRestart', 'enabled'], value: true }] }])
+  expect(document.querySelector('.dt-toast')?.textContent).toBe(zh.saved)
+  expect(text()).not.toContain(zh.savedRestarting)
+  expect([on(zh.deploymentJobsRing), on(zh.deploymentIdleRestart), on(zh.deploymentSessionSweep)]).toEqual(['false', 'true', 'true'])
+})
+
+it('shows the self-clean switches as they are when DSH serves no writable form, and cannot change them', async () => {
+  server.form = undefined
+  at({ page: 'settings', query: { group: 'deployment' } })
+  await mount()
+  const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!
+  expect(toggle(zh.deploymentSessionSweep)).toMatchObject({ disabled: true })
+  expect(toggle(zh.deploymentSessionSweep).getAttribute('aria-checked')).toBe('true')
+  expect(toggle(zh.deploymentIdleRestart).getAttribute('aria-checked')).toBe('false')
+})
+
 it('keeps a refused Deployment change as a draft, and shows the settings read-only without a writable form', async () => {
   const refusing = fakeForm(true, false)
   server.form = refusing.form

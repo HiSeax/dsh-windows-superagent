@@ -25,11 +25,12 @@ const pad = (value: number): string => String(value).padStart(2, '0')
 /** The local wall-clock stamp the message names: `yyyy-MM-dd HH:mm:ss`. */
 const localStamp = (bootAt: Date): string => `${bootAt.getFullYear()}-${pad(bootAt.getMonth() + 1)}-${pad(bootAt.getDate())} `
   + `${pad(bootAt.getHours())}:${pad(bootAt.getMinutes())}:${pad(bootAt.getSeconds())}`
-/** The fixed self-check message, with the watchdog's last start line when one could be read. */
-export function bootNoticeText(bootAt: Date, watchdog?: string): string {
+/** The fixed self-check message, with plan recovery lines and the watchdog's last start line when readable. */
+export function bootNoticeText(bootAt: Date, watchdog?: string, recovery: readonly string[] = []): string {
   const body = `【启动自检】宿主启动于 ${localStamp(bootAt)}。请检查：①未完成的工单与队友状态；②上次会话是否被中断；`
     + '③如需继续按清单恢复，不需要用户先说话。'
-  return watchdog ? `${body}\n重启记录：${watchdog}` : body
+  const plans = recovery.length ? '\n工单计划恢复：\n' + recovery.map(line => `- ${line}`).join('\n') : ''
+  return `${body}${plans}${watchdog ? `\n重启记录：${watchdog}` : ''}`
 }
 /** The newest start line of the watchdog log, or the last line when none mentions a start; unreadable is `undefined`. */
 export function lastBootLine(file: string): string | undefined {
@@ -51,6 +52,8 @@ export interface BootNoticeHost {
   masterId: string
   bootAt: Date
   watchdog?: string | undefined
+  /** Recovered active-ticket plan lines, computed from task_plan.md at this boot. */
+  recovery?: readonly string[]
   /** Delivers once per request id, as `Sessions.prompt` or a durable relay does. */
   deliver(requestId: string, text: string): void | Promise<void>
 }
@@ -58,6 +61,6 @@ export interface BootNoticeHost {
 export async function deliverBootNotice(host: BootNoticeHost): Promise<string | undefined> {
   if (!host.enabled) return undefined
   const requestId = bootRequestId(host.masterId, host.bootAt)
-  await host.deliver(requestId, bootNoticeText(host.bootAt, host.watchdog))
+  await host.deliver(requestId, bootNoticeText(host.bootAt, host.watchdog, host.recovery ?? []))
   return requestId
 }

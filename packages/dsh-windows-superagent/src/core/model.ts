@@ -233,7 +233,7 @@ export interface Assignment {
   startedAt?: string
   endedAt?: string
   endedReason?: string
-  report?: { state: ReportState; summary: string; at: string }
+  report?: { state: ReportState; summary: string; at: string; planState?: string }
   /** When Inputs last reached the worker; one at or after `report.at` means the worker has been busy with Inputs since that report. */
   deliveredAt?: string
   /**
@@ -321,6 +321,13 @@ export interface Ticket {
   execution?: Execution
   /** The latest failed delivery of an Input to its worker, until a delivery succeeds. */
   delivery?: { error: string; at: string }
+  /**
+   * The Program this ticket advances, by its directory name under the state directory's `programs/`; absent for one-off work.
+   * The Program is documentation the main Session keeps, not engine state: the ticket only records which one it belongs to.
+   */
+  program?: string
+  /** The Milestone of that Program this ticket advances, by its id in PROGRAM.md; set only with `program`. */
+  milestone?: string
 }
 /**
  * A Thread a ticket follows, by its key: `own` when the ticket opened it, such as its own pull request, and when and how it

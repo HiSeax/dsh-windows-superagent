@@ -129,7 +129,7 @@ $ node scripts/weixin-liveness.mjs --timeout 20000
 verdict: live
   http 200 in 18549 ms; ret=null errcode=null
   messages waiting beyond the saved cursor: 0; cursor echoed unchanged: true
-  credential: c49e7511c1cd@im.bot from <your-home>\.dsh\state\superagent\weixin-bot.json
+  credential: c49e7511c1cd@im.bot from C:\Users\xiao\.dsh\state\superagent\weixin-bot.json
 
 $ node scripts/weixin-liveness.mjs --token not-a-real-token-000000000000000000 --timeout 20000 --json
   "verdict": "stale-credential", "httpStatus": 200, "errcode": -14, "errmsg": "session timeout"   → exit 1

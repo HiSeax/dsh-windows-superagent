@@ -1,6 +1,6 @@
 /**
  * Deployment settings view shared between the panel Settings tab and the DSH Plugin Manager config page.
- * Edits host-level plugin configuration limits through DSH `ConfigForm` when writable.
+ * Edits host-level plugin configuration limits and the self-clean switches through DSH `ConfigForm` when writable.
  */
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -10,7 +10,7 @@ import type { SetupView } from './api.ts'
 import { InfoTip, Input } from './controls.tsx'
 import { SaveBar, useDraft } from './draft.tsx'
 import { PanelProvider, usePanel, usePanelData } from './provider.tsx'
-import { Field, Fields } from './settings-kit.tsx'
+import { Field, Fields, SwitchRow } from './settings-kit.tsx'
 import { setupText, type T } from './text.ts'
 import { CheckSetupButton, Hint, KeyValues, Section, SetupMessage } from './widgets.tsx'
 
@@ -19,9 +19,30 @@ type Op = Parameters<ConfigPageForm['mutate']>[0][number]
 
 const MACHINE_LIMITS = ['promptMaxChars', 'admissionContextMaxPages', 'admissionContextTimeoutMs'] as const
 type Limits = Record<typeof MACHINE_LIMITS[number], string>
+/**
+ * The three self-clean switches. `path` is where DSH's configuration form writes each one (the idle restart and the session
+ * sweep keep theirs inside a block); `key` is the flat name the state view reports its live value under, which is also the
+ * fallback while the form does not carry the value yet. Every field is volatile, so a saved switch applies without a restart.
+ */
+const SELF_CLEAN = [
+  { key: 'jobsRingEnabled', path: ['jobsRingEnabled'], fallback: true, label: 'deploymentJobsRing', hint: 'deploymentJobsRingHint' },
+  { key: 'idleRestartEnabled', path: ['idleRestart', 'enabled'], fallback: false, label: 'deploymentIdleRestart', hint: 'deploymentIdleRestartHint' },
+  { key: 'sessionSweepEnabled', path: ['sessionSweep', 'enabled'], fallback: true, label: 'deploymentSessionSweep', hint: 'deploymentSessionSweepHint' },
+] as const
+type Switches = Record<typeof SELF_CLEAN[number]['key'], boolean>
+type Values = Limits & Switches
+
 const text = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+const at = (values: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>((node, key) => node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined, values)
+/** The form's value of a switch when it carries one, else the live value the state view reports, else the schema default. */
+const switchesOf = (values: object | undefined, live: object): Switches => Object.fromEntries(SELF_CLEAN.map(item => {
+  const own = at(values, item.path), reported = (live as Record<string, unknown>)[item.key]
+  return [item.key, typeof own === 'boolean' ? own : typeof reported === 'boolean' ? reported : item.fallback]
+})) as Switches
 const limitsOf = (values: object | undefined): Limits =>
   Object.fromEntries(MACHINE_LIMITS.map(key => [key, text((values as Record<string, unknown> | undefined)?.[key])])) as Limits
+const valuesOf = (values: object | undefined, live: object): Values => ({ ...limitsOf(values), ...switchesOf(values, live) })
 
 export function usePageForm(form: ConfigForm<Record<string, unknown>> | undefined): DeploymentForm {
   const subscribe = useCallback((listener: () => void) => form ? form.subscribe(listener) : () => {}, [form])
@@ -35,11 +56,15 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
   const snapshot = form?.state
   const editable = snapshot?.status === 'ready' && snapshot.writable
   // Pass `revision` only while DSH serves writable values so a draft started before `ready` rebases once writable.
-  const draft = useDraft({ saved: limitsOf(editable ? snapshot.value : setup.machine), revision: editable ? snapshot.revision : undefined,
+  const draft = useDraft({ saved: valuesOf(editable ? snapshot.value : setup.machine, setup.machine), revision: editable ? snapshot.revision : undefined,
     reload: async () => {},
     save: async (value, revision, base) => {
-      const ops: Op[] = MACHINE_LIMITS.filter(key => value[key].trim() !== base[key].trim())
-        .map(key => value[key].trim() ? { op: 'set', path: [key], value: Number(value[key]) } : { op: 'unset', path: [key] })
+      const ops: Op[] = [
+        ...MACHINE_LIMITS.filter(key => value[key].trim() !== base[key].trim())
+          .map((key): Op => value[key].trim() ? { op: 'set', path: [key], value: Number(value[key]) } : { op: 'unset', path: [key] }),
+        ...SELF_CLEAN.filter(item => value[item.key] !== base[item.key])
+          .map((item): Op => ({ op: 'set', path: [...item.path], value: value[item.key] })),
+      ]
       if (!form || !await form.mutate(ops, revision)) throw new Error(t('deploymentRefused'))
       notify(t('saved'))
       return { revision: revision + 1, restarting: false }
@@ -77,6 +102,10 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
         {limit('promptMaxChars', t('deploymentPromptMaxChars'))}
         {limit('admissionContextMaxPages', t('deploymentContextPages'))}
         {limit('admissionContextTimeoutMs', t('deploymentContextTimeout'))}
+      </Section>
+      <Section title={t('deploymentSelfClean')} hint={t('deploymentSelfCleanHint')}>
+        {SELF_CLEAN.map(item => <SwitchRow key={item.key} label={t(item.label)} hint={t(item.hint)} checked={draft.value[item.key]}
+          disabled={!editable} onChange={next => draft.edit({ ...draft.value, [item.key]: next })} />)}
       </Section>
     </Fields>
     {editable && <SaveBar {...draft} onDiscard={draft.discard} />}

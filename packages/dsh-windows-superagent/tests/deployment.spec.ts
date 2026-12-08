@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Config, executable, machineOf, resolveGithub, resolveFeishuBot, type Machine, type Probe } from '../src/deployment.ts'
+import { Config, DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, executable, machineOf, resolveGithub, resolveFeishuBot, type Machine, type Probe } from '../src/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
 
 const exec = promisify(execFile)
@@ -45,9 +45,11 @@ describe('configuration schema', () => {
     const read = machineOf(Config({ stateDir: join(dir, 'state') }))
     // Limits are volatile references that the loader updates in place and callers read when used.
     expect({ ...read, promptMaxChars: read.promptMaxChars.get(), admissionContextMaxPages: read.admissionContextMaxPages.get(),
-      admissionContextTimeoutMs: read.admissionContextTimeoutMs.get() })
+      admissionContextTimeoutMs: read.admissionContextTimeoutMs.get(), wakeOnTeammateReport: read.wakeOnTeammateReport.get(),
+      orchestratorTools: { allow: read.orchestratorTools.allow.get() }, workerTools: { allow: read.workerTools.allow.get() } })
       .toEqual({ stateDir: join(dir, 'state'), promptMaxChars: 100000, admissionContextMaxPages: 10, admissionContextTimeoutMs: 15000,
-        heartbeat: { enabled: false, intervalMinutes: 30, activeFrom: '08:00', activeTo: '23:00', projects: [] } })
+        heartbeat: { enabled: false, intervalMinutes: 30, activeFrom: '08:00', activeTo: '23:00', projects: [] }, wakeOnTeammateReport: true,
+        orchestratorTools: { allow: [...DEFAULT_ORCHESTRATOR_TOOLS] }, workerTools: { allow: [...DEFAULT_WORKER_TOOLS] } })
     expect(() => Config(minimal({ stateDir: 'relative/dir' }))).toThrow()
     expect(() => Config(minimal({ stateDir: '~/dir' }))).toThrow()
   })

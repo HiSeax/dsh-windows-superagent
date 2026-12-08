@@ -99,7 +99,8 @@ export class Engine {
    */
   decide(triggerId: string, outcome: Outcome): Decision { return this.repo.atomic(() => this.evals.decide(triggerId, outcome)) }
   /** Creates a ticket from the orchestrator's own judgement, with no Trigger, channel, acknowledgement or thread subscription. */
-  createTicket(id: string, title: string, worktreeName: string, assignment: string, note?: string, owner?: string): Ticket {
+  createTicket(id: string, title: string, worktreeName: string, assignment: string, note?: string, owner?: string,
+    program?: string, milestone?: string): Ticket {
     return this.repo.atomic(() => {
       const mandate: Mandate = { strength: 'explicit', policyVersion: 'self', basis: { via: 'self' },
         actor: { source: 'orchestrator', id: 'main' }, scope: 'self' }
@@ -107,11 +108,12 @@ export class Engine {
         { kind: 'accept', title, scope: 'self', reason: 'selfCreated', name: worktreeName,
           acknowledgement: undefined, note: note ? `${assignment}\nRouting note: ${note}` : assignment }, new Date().toISOString(), true)
       const created = this.repo.tickets.get(id)!
-      // A ticket dispatched to a teammate records it, so the board shows the work on that teammate's card.
-      if (!owner) return created
-      const owned: Ticket = { ...created, owner }
-      this.repo.tickets.save(owned)
-      return owned
+      // A ticket dispatched to a teammate records it, so the board shows the work on that teammate's card; a Program link rides along.
+      if (!owner && !program) return created
+      const tagged: Ticket = { ...created, ...owner ? { owner } : {}, ...program ? { program } : {},
+        ...program && milestone ? { milestone } : {} }
+      this.repo.tickets.save(tagged)
+      return tagged
     })
   }
   /**

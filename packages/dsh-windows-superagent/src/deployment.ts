@@ -8,6 +8,10 @@ import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
 import { SetupError, type SetupCode } from './setup.ts'
+import { JobsRingSchema } from './app/selfclean/jobs-ring.ts'
+import { IdleRestartSchema, type IdleRestartSettings } from './app/selfclean/idle-restart.ts'
+import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS } from './app/tool-policy.ts'
+import { SessionSweepSchema, type SessionSweepVolatile } from './app/selfclean/session-sweep.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 /** An absolute path as the running platform writes one: `/…` on POSIX; `/…`, a drive letter or a UNC path on Windows. */
@@ -53,18 +57,40 @@ export const Config = s.object({
   bootNotice: s.boolean().default(true)
     .description('Send one self-check message to the main Session after each host start; read when dsh-windows-superagent starts.'),
   heartbeat: HeartbeatSchema,
+  // Wake the main Session for a teammate delivery. Volatile so the settings page can turn it off without a restart.
+  wakeOnTeammateReport: s.boolean().default(true)
+    .description('Wake an idle main Session when a teammate reports ready or blocked with a question; off keeps reports until the next interaction.').volatile(),
+  // Role tool allow lists. Volatile so the settings page can grant or revoke a registered tool live; defaults are the
+  // historical eight- and twenty-tool masks, so nobody is granted a new tool merely by installing this version.
+  orchestratorTools: s.object({ allow: s.array(s.string()).default([...DEFAULT_ORCHESTRATOR_TOOLS]).volatile() }).default({}),
+  workerTools: s.object({ allow: s.array(s.string()).default([...DEFAULT_WORKER_TOOLS]).volatile() }).default({}),
   admissionContextMaxPages: s.number().min(LIMITS.admissionContextMaxPages.min).max(LIMITS.admissionContextMaxPages.max).step(1).default(10)
     .description('Pages of thread context one assessment may read.').volatile(),
   admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1)
     .default(15000).description('Time limit of one context read during an assessment, in milliseconds.').volatile(),
+  // Self-cleanup of the plugin itself: reclaim a settled job's output ring, restart an idle over-threshold host through
+  // the local watchdog (off by default), and hide the Sessions a finished ticket leaves in view.
+  ...JobsRingSchema.dict,
+  idleRestart: IdleRestartSchema.default({}),
+  sessionSweep: SessionSweepSchema.default({}),
 })
+export { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS } from './app/tool-policy.ts'
 export type DeploymentConfig = ReturnType<typeof Config>
 export interface Machine {
   stateDir: string
   promptMaxChars: Volatile<number>
+  orchestratorTools: { allow: Volatile<readonly string[]> }
+  workerTools: { allow: Volatile<readonly string[]> }
   admissionContextMaxPages: Volatile<number>
   admissionContextTimeoutMs: Volatile<number>
   heartbeat: HeartbeatConfig
+  wakeOnTeammateReport: Volatile<boolean>
+  jobsRingEnabled: Volatile<boolean>
+  jobsRingSweepIntervalMs: Volatile<number>
+  jobsRingSettledRetainBytes: Volatile<number>
+  jobsRingConsumeUnread: Volatile<boolean>
+  idleRestart: IdleRestartSettings
+  sessionSweep: SessionSweepVolatile
 }
 const MOVED: Record<string, string> = {
   repository: 'on the GitHub Source', branchPrefix: 'in the prepare command of the Execution settings', github: 'on the GitHub Source',
@@ -76,8 +102,10 @@ const MOVED: Record<string, string> = {
 export function machineOf(config: DeploymentConfig): Machine {
   const unknown = Object.keys(config).filter(key => !(key in (Config.dict ?? {})))
   if (unknown.length) throw new Error(`dsh-windows-superagent configuration has keys it does not use: ${unknown.map(key => MOVED[key] ? `${key} (now ${MOVED[key]})` : key).join(', ')}; docs/006-deployment.md lists the keys`)
-  const { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs, heartbeat } = config
-  return { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs, heartbeat }
+  const { stateDir, promptMaxChars, orchestratorTools, workerTools, admissionContextMaxPages, admissionContextTimeoutMs, heartbeat,
+    wakeOnTeammateReport, jobsRingEnabled, jobsRingSweepIntervalMs, jobsRingSettledRetainBytes, jobsRingConsumeUnread, idleRestart, sessionSweep } = config
+  return { stateDir, promptMaxChars, orchestratorTools, workerTools, admissionContextMaxPages, admissionContextTimeoutMs, heartbeat,
+    wakeOnTeammateReport, jobsRingEnabled, jobsRingSweepIntervalMs, jobsRingSettledRetainBytes, jobsRingConsumeUnread, idleRestart, sessionSweep }
 }
 
 export const GithubAccountsSchema = z.object({

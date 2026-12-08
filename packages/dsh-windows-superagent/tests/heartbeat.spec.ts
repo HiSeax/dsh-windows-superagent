@@ -4,7 +4,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentDelivery } from '../src/app/delivery.ts'
 import { Config, machineOf } from '../src/deployment.ts'
-import { deliverHeartbeat, heartbeatDue, heartbeatRequestId, heartbeatText, inActiveWindow, NO_HEARTBEAT, type HeartbeatConfig } from '../src/app/heartbeat.ts'
+import { deliverHeartbeat, heartbeatActivityAt, heartbeatDue, heartbeatRequestId, heartbeatText, inActiveWindow, NO_HEARTBEAT, type HeartbeatConfig } from '../src/app/heartbeat.ts'
 
 const HOST = 'orchestrator-test'
 /** The documented heartbeat settings, with the fields a test cares about overridden. */
@@ -55,12 +55,28 @@ describe('heartbeat window and interval', () => {
     expect(inActiveWindow(night, new Date(2026, 10, 7, 6, 0))).toBe(false)
     expect(inActiveWindow(night, noon)).toBe(false)
   })
-  it('waits a whole interval after the last message', () => {
+  it('does not fire just after a person replies or the main Session replies', () => {
     const every30 = config({ intervalMinutes: 30 })
     expect(heartbeatDue(every30, noon, new Date(noon.getTime() - 29 * 60_000))).toBe(false)
-    expect(heartbeatDue(every30, noon, new Date(noon.getTime() - 30 * 60_000))).toBe(true)
     expect(heartbeatDue(every30, noon, new Date(noon.getTime() + 60_000))).toBe(false)
+  })
+  it('fires only once the idle interval has fully passed', () => {
+    const every30 = config({ intervalMinutes: 30 })
+    expect(heartbeatDue(every30, noon, new Date(noon.getTime() - 30 * 60_000))).toBe(true)
+    expect(heartbeatDue(every30, noon, new Date(noon.getTime() - 45 * 60_000))).toBe(true)
     expect(heartbeatDue(every30, noon)).toBe(true)
+  })
+  it('counts direct user messages and assistant replies, but not plugin relays or other Sessions', () => {
+    const at = new Date(2026, 10, 6, 12, 0).getTime()
+    const person = { type: 'user/message', time: at, data: { source: { kind: 'user' } } }
+    const agent = { type: 'assistant/message', time: at + 1000, data: { message: {} } }
+    const relay = { type: 'user/message', time: at + 2000, data: { source: { kind: 'dsh-windows-superagent', form: 'relay' } } }
+    expect(heartbeatActivityAt(undefined, HOST, HOST, person)?.getTime()).toBe(at)
+    expect(heartbeatActivityAt(undefined, 'another-session', HOST, person)).toBeUndefined()
+    expect(heartbeatActivityAt(undefined, HOST, HOST, relay)).toBeUndefined()
+    expect(heartbeatActivityAt(new Date(at), HOST, HOST, agent)?.getTime()).toBe(at + 1000)
+    expect(heartbeatActivityAt(new Date(at + 1000), HOST, HOST, { type: 'tool/result', time: at + 5000, data: {} })?.getTime()).toBe(at + 1000)
+    expect(heartbeatActivityAt(undefined, HOST, HOST, { type: 'user/message', time: Number.NaN, data: person.data })).toBeUndefined()
   })
   it('does nothing when the switch is off', async () => {
     const deliver = vi.fn()
@@ -116,7 +132,7 @@ describe('heartbeat delivery', () => {
     expect(target.followup).toHaveBeenCalledOnce()
     // A later bucket after the interval is a new message.
     const later = new Date(at.getTime() + 30 * 60_000)
-    await deliverHeartbeat({ config: every30, masterId: HOST, now: later, lastAt: at, deliver: target.deliver })
+    await deliverHeartbeat({ config: every30, masterId: HOST, now: later, lastActivityAt: at, deliver: target.deliver })
     expect(target.followup).toHaveBeenCalledTimes(2)
     expect(heartbeatRequestId(HOST, later)).not.toBe(heartbeatRequestId(HOST, at))
   })
@@ -124,7 +140,7 @@ describe('heartbeat delivery', () => {
     const deliver = vi.fn()
     const at = new Date(2026, 10, 6, 14, 30)
     expect(await deliverHeartbeat({ config: config(), masterId: HOST, now: at,
-      lastAt: new Date(at.getTime() - 10 * 60_000), deliver })).toBeUndefined()
+      lastActivityAt: new Date(at.getTime() - 10 * 60_000), deliver })).toBeUndefined()
     expect(deliver).not.toHaveBeenCalled()
   })
 })

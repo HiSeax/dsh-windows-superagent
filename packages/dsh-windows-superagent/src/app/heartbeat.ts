@@ -1,7 +1,9 @@
 /**
- * The periodic heartbeat: one structured follow-up message to the main Session every `intervalMinutes` while the local
- * clock is inside the allowed window. The message starts nothing by itself; it restates the authorization list and the
- * action loop so a project the user authorized keeps moving instead of stopping after one step.
+ * The idle-driven heartbeat: one structured follow-up message to the main Session after that Session has been silent for
+ * `intervalMinutes` while the local clock is inside the allowed window. The message starts nothing by itself; it restates
+ * the authorization list and the action loop so a project the user authorized keeps moving instead of stopping after one
+ * step. A reply from the person or the main Session resets the idle clock, so a fresh answer is never followed at once by
+ * another heartbeat.
  *
  * The request id is derived from the local minute, so a second tick in the same minute, or a plugin hot reload, computes
  * the same id and `AgentDelivery` drops the duplicate.
@@ -10,7 +12,7 @@ import { key } from '../core/index.ts'
 import type { HeartbeatConfig, HeartbeatMode } from '../deployment.ts'
 
 export type { HeartbeatConfig, HeartbeatMode }
-/** A heartbeat ticks this often; the interval itself is checked against the last delivery, not the tick. */
+/** A heartbeat ticks this often; the idle interval itself is checked against the last message activity, not the tick. */
 export const HEARTBEAT_TICK_MS = 60_000
 /** What the Runtime uses when no heartbeat is configured: switched off, with the documented defaults. */
 export const NO_HEARTBEAT: HeartbeatConfig = { enabled: false, intervalMinutes: 30, activeFrom: '08:00', activeTo: '23:00', projects: [] }
@@ -35,11 +37,29 @@ export function inActiveWindow(config: HeartbeatConfig, now: Date): boolean {
   const current = now.getHours() * 60 + now.getMinutes()
   return start < end ? current >= start && current < end : current >= start || current < end
 }
-/** Whether the heartbeat owes a message now: switched on, inside the window, and a whole interval after the last one. */
-export function heartbeatDue(config: HeartbeatConfig, now: Date, lastAt?: Date): boolean {
+/** The message activity relevant to heartbeat idleness. `time` is the DSH Session event's epoch milliseconds. */
+export interface HeartbeatActivityEvent { type: string; time: number; data?: unknown }
+/** Later of two instants; `undefined` means no activity has been observed yet. */
+const laterOf = (previous: Date | undefined, next: Date): Date => previous === undefined || next.getTime() > previous.getTime() ? next : previous
+/**
+ * Folds one main-Session event into the idle clock. A direct person message or the main Session's own assistant reply
+ * counts; plugin relays (including the heartbeat itself) and events from other Sessions do not. An invalid event time
+ * leaves the clock unchanged.
+ */
+export function heartbeatActivityAt(previous: Date | undefined, sessionId: string, masterId: string, event: HeartbeatActivityEvent): Date | undefined {
+  if (sessionId !== masterId || !Number.isFinite(event.time)) return previous
+  if (event.type === 'assistant/message') return laterOf(previous, new Date(event.time))
+  if (event.type !== 'user/message') return previous
+  const data = event.data
+  const source = data !== null && typeof data === 'object' && 'source' in data ? data.source : undefined
+  const kind = source !== null && typeof source === 'object' && 'kind' in source ? source.kind : undefined
+  return kind === 'user' ? laterOf(previous, new Date(event.time)) : previous
+}
+/** Whether the heartbeat owes a message now: switched on, inside the window, and a whole idle interval after the last reply. */
+export function heartbeatDue(config: HeartbeatConfig, now: Date, lastActivityAt?: Date): boolean {
   if (!config.enabled || !inActiveWindow(config, now)) return false
-  if (!lastAt) return true
-  return now.getTime() - lastAt.getTime() >= config.intervalMinutes * 60_000
+  if (!lastActivityAt) return true
+  return now.getTime() - lastActivityAt.getTime() >= config.intervalMinutes * 60_000
 }
 /** The local `yyyy-MM-dd HH:mm` stamp named in the message. */
 const localStamp = (at: Date): string => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} `
@@ -82,18 +102,18 @@ export function heartbeatText(config: HeartbeatConfig, now: Date): string {
       + '2. 把全部内容做成工单（orchestrator_ticket_create），状态与证据写进工单，不留在会话里。',
   ].join('\n\n')
 }
-/** What one heartbeat delivery needs: its settings, whose Session receives it, the clock, the last delivery, and delivery. */
+/** What one heartbeat delivery needs: its settings, whose Session receives it, the clock, the last message activity, and delivery. */
 export interface HeartbeatHost {
   config: HeartbeatConfig
   masterId: string
   now: Date
-  lastAt?: Date | undefined
+  lastActivityAt?: Date | undefined
   /** Delivers once per request id, as `Sessions.relay` does. */
   deliver(requestId: string, text: string): void | Promise<void>
 }
-/** Delivers the heartbeat when it is due; returns its request id, or `undefined` when it is not due or switched off. */
+/** Delivers the heartbeat when idle long enough; returns its request id, or `undefined` when it is not due or switched off. */
 export async function deliverHeartbeat(host: HeartbeatHost): Promise<string | undefined> {
-  if (!heartbeatDue(host.config, host.now, host.lastAt)) return undefined
+  if (!heartbeatDue(host.config, host.now, host.lastActivityAt)) return undefined
   const requestId = heartbeatRequestId(host.masterId, host.now)
   await host.deliver(requestId, heartbeatText(host.config, host.now))
   return requestId

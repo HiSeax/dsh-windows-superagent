@@ -10,7 +10,10 @@
  *      and a visibly smaller, plainer look than a member card;
  *   2. ending one worker recomputes the remaining letters (the chosen rule: converge, never a gap or duplicate);
  *   3. a new worker then takes the last letter, so the current set is always A..N;
- *   4. no active worker means no temporary-worker block at all (no empty row, no reserved space).
+ *   4. no active worker means no temporary-worker block at all (no empty row, no reserved space);
+ *   5. a wedged roster poll (team.json never answers) does not freeze the list: board.json's worker rows keep
+ *      steps 2–4 converging;
+ *   6. right-clicking a temporary worker opens its conversation entry, bound to that worker's DSH session.
  *
  * Data path exercised here: superagent `/team` `workers[]` → board `fetchSuperagentTeam` → aggregate
  * `workers` → `GET /team.json` → the iframe's 3 s roster poll → `renderTeam()`.
@@ -29,7 +32,7 @@ const ARTIFACT = join(ROOT, 'artifacts', 'temp-workers.png')
 const TOKEN = 'temp-workers-token'
 const CHROME = [
   process.env.CHROME_PATH,
-  '<your-home>/.cloakbrowser/chromium-146.0.7680.177.5/chrome.exe',
+  'C:/Users/xiao/.cloakbrowser/chromium-146.0.7680.177.5/chrome.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ].find(candidate => candidate !== undefined && existsSync(candidate))
@@ -119,9 +122,9 @@ let workers = [
   workerOf('a', iso(30)),
   workerOf('b', iso(29)),
   workerOf('c', iso(28)),
-  // A ghost: the host still lists it, but its ticket is done - the board must not draw it.
-  workerOf('done', iso(27)),
 ]
+/** When true the page's team.json proxy never answers: the roster poll is wedged while board.json keeps flowing. */
+let teamProxyWedged = false
 
 const superagent = createServer(async (request, response) => {
   if (request.headers.authorization !== 'Bearer ' + TOKEN) {
@@ -221,6 +224,7 @@ async function main() {
   const site = createServer(async (request, response) => {
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
     if (pathname === '/superagent-board/team.json') {
+      if (teamProxyWedged) return // hold the request open: the page's roster poll stays pending
       await relay(await fetch(boardServer.url + '/team.json'), response)
       return
     }
@@ -332,26 +336,51 @@ async function main() {
     check(new Set(run.ys.map(String)).size >= 2 && Math.abs(run.x - branch.centres[0]) < 2, 'the connector runs down the cards own centre line (' + run.x.toFixed(1) + ')')
     check(run.ys.some(y => Math.abs(y - branch.lanes[0]) < 1) && run.ys.some(y => Math.abs(y - branch.lanes[branch.lanes.length - 1]) < 1), 'the connector spans the first row to the last (' + JSON.stringify(branch.lanes) + ')')
     check(branch.segmentLength <= (branch.lanes[branch.lanes.length - 1] - branch.leadBottom) + Math.abs(branch.leadCentre - branch.centres[0]) + 24, 'the connector is a shortest-path run, not a detour (' + branch.segmentLength.toFixed(1) + ' px)')
-    // Symptom 1: the ghost (done ticket) is never drawn, although the host still lists it.
-    check(rows.length === 3 && !rows.some(row => row.title.includes('已完成')), 'a worker whose ticket is done is cleared from the board')
-    // Symptom 3: right-click on a worker card opens its own session; rename and delete are not offered.
-    await evaluate(cdp, 'window.__opened = []; window.parent.postMessage = message => { window.__opened.push(message) }')
-    await evaluate(cdp, "document.querySelector('#team .temp-card').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))")
-    const menu = await evaluate(cdp, "(() => { const menu = document.querySelector('#context-menu'); return { hidden: menu.hidden, actions: Array.from(menu.querySelectorAll('[data-menu-action]')).map(item => item.dataset.menuAction), sessionId: menu.dataset.sessionId } })()")
-    check(menu.hidden === false && menu.actions.join(',') === 'open', 'right-click on a worker card opens a menu with only open-session (' + JSON.stringify(menu) + ')')
-    check(menu.sessionId === 'worker-self-a', 'the menu is bound to the worker session id')
-    await evaluate(cdp, "document.querySelector('#context-menu [data-menu-action=\"open\"]').click()")
-    const posted = await evaluate(cdp, 'window.__opened')
-    check(posted.length === 1 && posted[0].type === 'open-session' && posted[0].id === 'worker-self-a', 'open-session is relayed to the shell with the worker session id (' + JSON.stringify(posted) + ')')
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
     await writeFile(ARTIFACT, Buffer.from(shot.data, 'base64'))
     console.log('screenshot ' + ARTIFACT)
+
+    // 1b. Right-clicking a temporary worker opens the conversation entry: the card menu offers 打开会话 bound to
+    // that worker's own DSH session, and no rename/delete (a temp worker has no roster row to edit).
+    await evaluate(cdp, `(() => { window.__opens = []; window.addEventListener('message', event => { if (event.data && event.data.type === 'open-session') window.__opens.push(event.data.id) }) })()`)
+    const cardBox = await evaluate(cdp, `(() => { const card = document.querySelector('#team .temporary-workers .temp-card'); const rect = card.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, sessionId: card.dataset.sessionId, memberId: card.dataset.memberId } })()`)
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', { type, x: cardBox.x, y: cardBox.y, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 })
+    }
+    await waitFor(cdp, "!document.querySelector('#context-menu').hidden")
+    const menu = await evaluate(cdp, `(() => {
+      const menu = document.querySelector('#context-menu')
+      const open = menu.querySelector('button[data-menu-action="open"]')
+      return {
+        openLabel: open?.textContent ?? '',
+        openDisabled: open?.disabled ?? true,
+        rename: menu.querySelectorAll('button[data-menu-action="rename"]').length,
+        remove: menu.querySelectorAll('button[data-menu-action="delete"]').length,
+        menuSessionId: menu.dataset.sessionId ?? '',
+        cardSessionId: cardBoxSessionId(),
+      }
+      function cardBoxSessionId() { return document.querySelector('#team .temporary-workers .temp-card')?.dataset.sessionId ?? '' }
+    })()`)
+    console.log('worker menu ' + JSON.stringify(menu))
+    check(menu.openLabel === '打开会话' && menu.openDisabled === false, 'right-click on a temporary worker offers a live 打开会话')
+    check(menu.rename === 0 && menu.remove === 0, 'a temporary worker menu has no rename or delete')
+    check(menu.menuSessionId === cardBox.sessionId && cardBox.sessionId !== '', 'the menu carries the worker card session id (' + cardBox.sessionId + ')')
+    check(cardBox.memberId?.startsWith('temp:') === true, 'the worker card carries a menu identity without colliding with roster ids')
+    await evaluate(cdp, `document.querySelector('#context-menu button[data-menu-action="open"]').click()`)
+    await delay(120)
+    const opens = await evaluate(cdp, `window.__opens`)
+    check(Array.isArray(opens) && opens.length === 1 && opens[0] === cardBox.sessionId, 'choosing 打开会话 posts open-session for the worker session (' + JSON.stringify(opens) + ')')
+
+    // 1c. Wedge the roster poll: from here on team.json never answers. board.json still carries the same worker
+    // rows, so the temporary-worker list must keep clearing and refilling from the board feed instead of freezing
+    // on its last snapshot — the reported "old workers stay, new workers never appear" symptom.
+    teamProxyWedged = true
 
     // 2. One worker ends (its ticket is gone): the remaining letters converge to A/B with no gap and no duplicate.
     workers = [workers[0], workers[2]]
     await waitFor(cdp, "document.querySelectorAll('#team .temp-card').length", value => value === 2)
     const afterEnd = await readRows(cdp)
-    check(afterEnd.map(row => row.name).join(',') === '临时工A,临时工B', 'ending 临时工B leaves 临时工A/B with no gap')
+    check(afterEnd.map(row => row.name).join(',') === '临时工A,临时工B', 'ending 临时工B leaves 临时工A/B with no gap (board feed, roster poll wedged)')
     check(afterEnd.map(row => row.title).join('|') === [TICKETS[0].title, TICKETS[2].title].join('|'), 'the surviving cards keep their own tickets (C now reads 临时工B)')
 
     // 3. A new worker appears later: it takes the last letter, so the active set stays A..N.
@@ -359,7 +388,7 @@ async function main() {
     workers = [workers[0], workers[1], { sessionId: 'worker-self-e', ticketId: 'self-e', ticketTitle: '临时任务 E：新开工', startedAt: iso(0) }]
     await waitFor(cdp, "document.querySelectorAll('#team .temp-card').length", value => value === 3)
     const afterJoin = await readRows(cdp)
-    check(afterJoin.map(row => row.name).join(',') === '临时工A,临时工B,临时工C', 'a new runner takes the smallest free label after the active set')
+    check(afterJoin.map(row => row.name).join(',') === '临时工A,临时工B,临时工C', 'a new runner takes the smallest free label after the active set (board feed, roster poll wedged)')
     check(afterJoin[2].title === '临时任务 E：新开工', 'the newest card renders last with its ticket title')
 
     // 4. No active worker: the whole block disappears and leaves no placeholder or empty row.

@@ -4,6 +4,8 @@ export const USER_ERRORS = {
   unknownTeammate: ['missing', 'Unknown teammate: {teammate}'],
   teammateNameTaken: ['refused', 'A teammate is already named “{name}”; choose another name'],
   teammateNotAdoptable: ['refused', 'Session {sessionId} cannot become a teammate: it is already managed, is the main Session, or belongs to a ticket'],
+  teammateToolsUnavailable: ['refused', 'Teammate tools cannot be changed while Session {sessionId} cannot be loaded'],
+  unknownTeammateTool: ['refused', 'Unknown tools for {name}: {tools}'],
   unknownProblem: ['missing', 'Unavailable Eval not found'],
   unknownTrigger: ['missing', 'Unknown trigger'],
   unknownAssignment: ['missing', 'Unknown assignment'],

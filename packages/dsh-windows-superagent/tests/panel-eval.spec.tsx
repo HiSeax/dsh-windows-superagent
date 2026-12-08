@@ -62,7 +62,8 @@ it('keeps the Policy to its rules and each Source\'s part, in that Source\'s own
   await click(tab(zh['tab.settings']))
   await click(find(zh['term.eval'], '.dt-settings-link'))
   // Auto-merge and its threshold are prompt text, and no Source's settings sit in the Policy core.
-  for (const gone of ['自动合并', '行数阈值', '成员', '计入策略版本']) expect(text()).not.toContain(gone)
+  for (const gone of ['自动合并', '行数阈值', '计入策略版本']) expect(text()).not.toContain(gone)
+  expect(document.querySelector('.dt-settings-body')?.textContent ?? '').not.toContain('成员')
   expect(all('.dt-lv').map(item => item.textContent)[0]).toBe('策略版本 abcdef12')
   expect(text()).toContain('名单内的人 @ 机器人或私聊机器人，总是明确的请求')
   await click(find(zh['source.github'], '.dt-subtab'))

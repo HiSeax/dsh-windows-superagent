@@ -13,6 +13,7 @@ import type { Settings } from '../policy.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
 import { executionRoot, type Variable } from '../app/execution-environment.ts'
+import { ensurePlanningFiles } from '../app/planning.ts'
 import type { Sessions } from '../app/sessions.ts'
 import { WorktreeNameSchema } from '../app/assessment.ts'
 import { resultRelay } from '../app/notices.ts'
@@ -271,6 +272,8 @@ export class DshExecutor implements Executor {
       })
     }
     await mkdir(directory, { recursive: true })
+    // The planning-with-files scaffold is part of ticket initialization: missing files are created, existing files are kept.
+    await ensurePlanningFiles(ticket)
     await verifyDirectory(directory, this.host.context.subprocess, this.host.lifetime)
   }
   /** Enqueues a `launch` effect for an accepted or resumed assignment; launches start in queue order as worker slots free up. */

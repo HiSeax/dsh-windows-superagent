@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { scopeOf } from '@deepseek-ai/dsh-scope'
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -11,6 +11,7 @@ import { UserError } from '../core/errors.ts'
 import type { Ticket } from '../core/model.ts'
 import { ticketStage } from '../core/stage.ts'
 import { KV } from '../kv.ts'
+import { planningGate, type PlanningGate } from './planning.ts'
 import type { Sessions } from './sessions.ts'
 import type { Store } from './store.ts'
 
@@ -31,25 +32,58 @@ export interface Teammate {
   readonly role: string
   /** Extra standing instructions the teammate's system prompt includes, when set. */
   readonly brief?: string
+  /**
+   * Per-member tool policy: a deny mask over the preset-inherited global tools the teammate's Session sees.
+   * Absent or empty means the preset default. `orchestrator_team_report` is registered in the Session's own scope and
+   * is outside any deny mask, so it always stays available.
+   */
+  readonly toolsPolicy?: TeamToolsPolicy
   /** The DSH Session id that runs this teammate. */
   readonly sessionId: string
   readonly addedAt: string
   readonly updatedAt: string
 }
 
+/** A persisted deny mask over a teammate's preset-inherited tools; saving an empty list restores the preset default. */
+export interface TeamToolsPolicy {
+  deny: string[]
+  updatedAt: string
+}
+
+/** One tool the matrix may offer: a preset-inherited global tool, or a currently denied one the policy still names. */
+export interface TeamToolInfo {
+  name: string
+  description?: string
+}
+
+/** The tools a teammate must always keep; `orchestrator_team_report` is scoped to the Session, not maskable. */
+export const TEAM_REQUIRED_TOOLS = ['orchestrator_team_report'] as const
+
 /** A teammate as tools and the board read it: identity, responsibility, live state (running while its turn or a subagent runs) and last edit. */
 export interface TeammateRow {
   id: string
   name: string
   role: string
+  /** Extra standing instructions the teammate's system prompt includes, when set. */
+  brief?: string
   sessionId: string
   state: Agent['status'] | 'stored'
-  tools: { count: number; hasReport: boolean }
+  /** Live tool surface summary plus the persisted deny mask the teammate runs under. */
+  tools: { count: number; hasReport: boolean; denied: string[] }
   /** The newest ticket this teammate owns or runs, when one is attributable; ended tickets are marked. */
   ticketId?: string
   ticketTitle?: string
   ticketEnded?: true
   updatedAt: string
+}
+
+/** One audited member change made from the panel or a main Session tool; message text is never recorded. */
+export interface TeamAudit {
+  at: string
+  action: 'add' | 'update' | 'remove' | 'message'
+  memberId: string
+  name: string
+  detail?: string
 }
 
 /** A report a teammate produced, persisted until the main Session's next turn starts. */
@@ -117,7 +151,11 @@ export function leadTicketOf(tickets: readonly Ticket[]): Ticket | undefined {
 export interface TeamHost {
   readonly context: Context
   readonly store: Pick<Store, 'get' | 'set'> & Partial<Pick<Store, 'tickets'>>
-  readonly sessions: Pick<Sessions, 'ensure' | 'adopt' | 'prompt'> & Partial<Pick<Sessions, 'wake'>>
+  readonly sessions: Pick<Sessions, 'ensure' | 'adopt' | 'prompt'> & Partial<Pick<Sessions, 'wake' | 'refreshTeammateTools'>>
+  /** The main Session that receives teammate reports. */
+  readonly masterId: string
+  /** Whether a ready/blocked report wakes an idle main Session; absent means the product default (on). */
+  readonly wakeOnTeammateReport?: () => boolean
   /** Count of reply effects stuck after repeated delivery failures, for `/team` visibility. */
   readonly failedReplies?: () => number
   /** Absolute working directory new teammate Sessions start in, shared with the main Session. */
@@ -130,6 +168,10 @@ export interface TeamHost {
  * name, a responsibility or a brief reach the Session's next model request, whose system prompt re-reads the roster.
  */
 export class Team {
+  /** A short debounce coalesces reports from one delivery batch into one wake. */
+  private static readonly WAKE_DEBOUNCE_MS = 50
+  private wakeTimer: ReturnType<typeof setTimeout> | undefined
+  private wakeInFlight = false
   constructor(private readonly host: TeamHost) {}
 
   /** The roster rows in roster order; a teammate whose Session is not loaded reports `stored`. */
@@ -138,10 +180,61 @@ export class Team {
     return Promise.all(this.roster().map(teammate => this.row(teammate, subagents)))
   }
 
+  /** The newest panel/tool changes first, capped so the audit stays a small local record. */
+  audit(): TeamAudit[] {
+    return [...(this.host.store.get(KV.team.audit) ?? [])].reverse()
+  }
+  private recordAudit(action: TeamAudit['action'], member: { id: string; name: string }, detail?: string): void {
+    const previous = this.host.store.get(KV.team.audit) ?? []
+    this.host.store.set(KV.team.audit, [...previous, { at: new Date().toISOString(), action, memberId: member.id,
+      name: member.name, ...(detail ? { detail } : {}) }].slice(-100))
+  }
+
   /** The brief of the teammate a Session runs, or `undefined` when the Session is not a teammate. */
   brief(sessionId: string): TeammateBrief | undefined {
     const teammate = this.roster().find(item => item.sessionId === sessionId)
     return teammate && { id: teammate.id, name: teammate.name, role: teammate.role, ...(teammate.brief ? { brief: teammate.brief } : {}) }
+  }
+
+  /** The persisted deny mask of the teammate a Session runs, or `undefined` when the Session is not a teammate. */
+  toolsPolicyOf(sessionId: string): TeamToolsPolicy | undefined {
+    return this.roster().find(item => item.sessionId === sessionId)?.toolsPolicy
+  }
+  /** A stable signature of the deny mask, used to re-decorate a Session when its policy changed between turns. */
+  toolsKeyOf(sessionId: string): string {
+    return JSON.stringify([...(this.toolsPolicyOf(sessionId)?.deny ?? [])].sort())
+  }
+  /** The deny mask of the teammate a Session runs; an empty list means the preset default. */
+  toolsDenyOf(sessionId: string): string[] {
+    return [...(this.toolsPolicyOf(sessionId)?.deny ?? [])]
+  }
+
+  /** The preset-inherited tools the panel may switch for this teammate, plus its current deny mask. */
+  async tools(teammate: string): Promise<{ available: TeamToolInfo[]; deny: string[]; mandatory: readonly string[] }> {
+    const current = this.find(teammate)
+    const available = await this.availableTools(current)
+    return { available, deny: this.toolsDenyOf(current.sessionId), mandatory: TEAM_REQUIRED_TOOLS }
+  }
+
+  /**
+   * Replaces a teammate's deny mask after validating every name against the preset-inherited tools its Session can see;
+   * unknown names refuse to save. An empty list restores the preset default. An idle member is re-decorated at once, a
+   * running one at its next turn (a policy change at turn end re-decorates before that turn's first step).
+   */
+  async updateTools(teammate: string, deny: string[]): Promise<{ teammate: TeammateRow; policy: TeamToolsPolicy | null }> {
+    const current = this.find(teammate)
+    const unique = [...new Set(deny.map(name => name.trim()).filter(Boolean))].sort()
+    const known = new Set((await this.availableTools(current)).map(tool => tool.name))
+    const unknown = unique.filter(name => !known.has(name))
+    if (unknown.length > 0) throw new UserError('unknownTeammateTool', { name: current.name, tools: unknown.join(', ') })
+    const policy: TeamToolsPolicy | undefined = unique.length > 0 ? { deny: unique, updatedAt: new Date().toISOString() } : undefined
+    const next: Teammate = { ...current, updatedAt: new Date().toISOString(), ...(policy ? { toolsPolicy: policy } : {}) }
+    if (!policy) delete (next as { toolsPolicy?: TeamToolsPolicy }).toolsPolicy
+    this.save(this.roster().map(item => item.id === current.id ? next : item))
+    this.recordAudit('update', next, policy ? `tools: deny ${unique.join(', ')}` : 'tools: preset default')
+    const agent = this.host.context.agents.get(current.sessionId as SessionId)
+    if (agent && agent.status !== 'running') await this.host.sessions.refreshTeammateTools?.(current.sessionId)
+    return { teammate: await this.row(next, subagentsOf(this.host.context)), policy: policy ?? null }
   }
 
   /**
@@ -168,7 +261,9 @@ export class Team {
       }
       throw error
     }
-    return this.row(teammate, subagentsOf(this.host.context))
+    const row = await this.row(teammate, subagentsOf(this.host.context))
+    this.recordAudit('add', teammate, input.sessionId?.trim() ? 'adopted an existing Session' : 'created a Session')
+    return row
   }
 
   /** Changes a teammate's name, responsibility or brief; a new name also becomes its Session's title. An empty brief clears it. */
@@ -184,7 +279,9 @@ export class Team {
     if (!brief) delete (next as { brief?: string }).brief
     if (name !== current.name) await this.host.context.sessionController.rename({ sessionId: current.sessionId as SessionId, title: name })
     this.save(roster.map(item => item.id === current.id ? next : item))
-    return this.row(next, subagentsOf(this.host.context))
+    const row = await this.row(next, subagentsOf(this.host.context))
+    this.recordAudit('update', next, Object.keys(patch).filter(key => patch[key as keyof typeof patch] !== undefined).join(', '))
+    return row
   }
 
   /**
@@ -203,6 +300,7 @@ export class Team {
       }
     }
     this.save(this.roster().filter(item => item.id !== current.id))
+    this.recordAudit('remove', current, archived ? 'Session archived' : 'Session already gone')
     return { id: current.id, name: current.name, sessionId: current.sessionId, archived }
   }
 
@@ -214,6 +312,7 @@ export class Team {
       await this.host.sessions.wake?.(current.sessionId)
       await this.host.sessions.prompt(current.sessionId, `team-message:${randomBytes(8).toString('hex')}`, text, mode)
       this.host.store.set(KV.team.lastWakeAt, new Date().toISOString())
+    this.recordAudit('message', current, mode)
     } catch (error) {
       throw new Error(`Could not wake teammate ${current.name} (${current.sessionId}): ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -252,7 +351,35 @@ export class Team {
   queueReport(input: Omit<TeamReport, 'id' | 'at'>): TeamReport {
     const report: TeamReport = { ...input, id: `r-${randomBytes(6).toString('hex')}`, at: new Date().toISOString() }
     this.host.store.set(KV.team.reports, [...this.pendingReports(), report])
+    this.scheduleWake(report)
     return report
+  }
+
+  /** A teammate's delivery is a push signal: wake an idle main Session once per batch, never for progress reports. */
+  private scheduleWake(report: TeamReport): void {
+    if (report.state !== 'ready' && !(report.state === 'blocked' && report.question)) return
+    if (this.wakeTimer !== undefined || this.wakeInFlight) return
+    if (this.host.wakeOnTeammateReport?.() === false) return
+    if (this.host.context.agents.get(this.host.masterId as SessionId)?.status !== 'idle') return
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = undefined
+      void this.wakeMaster()
+    }, Team.WAKE_DEBOUNCE_MS)
+  }
+
+  private async wakeMaster(): Promise<void> {
+    if (this.host.wakeOnTeammateReport?.() === false) return
+    if (this.pendingReports().length === 0) return
+    if (this.host.context.agents.get(this.host.masterId as SessionId)?.status !== 'idle') return
+    this.wakeInFlight = true
+    try {
+      await this.host.sessions.wake?.(this.host.masterId)
+    } catch (error) {
+      // A failed wake must not fail the teammate's report; the report stays queued for the next interaction.
+      this.host.context.logger?.warn('dsh-windows-superagent could not wake the main Session for a teammate report: %s', String(error))
+    } finally {
+      this.wakeInFlight = false
+    }
   }
 
   /** Removes and returns every queued report; the caller injects them into the main Session's turn. */
@@ -277,10 +404,10 @@ export class Team {
     const state: TeammateRow['state'] = agent?.status === 'running' || (agent !== undefined && await this.childrenWork(subagents, teammate.sessionId))
       ? 'running'
       : agent?.status ?? 'stored'
-    const tools = agent === undefined ? { count: 0, hasReport: false } : this.toolsOf(agent)
+    const tools = { ...(agent === undefined ? { count: 0, hasReport: false } : this.toolsOf(agent)), denied: this.toolsDenyOf(teammate.sessionId) }
     const ticket = this.ticketOf(teammate)
-    return { id: teammate.id, name: teammate.name, role: teammate.role, sessionId: teammate.sessionId,
-      state, tools, ...(ticket ? { ticketId: ticket.id, ticketTitle: ticket.title, ...(ticket.ended ? { ticketEnded: true as const } : {}) } : {}),
+    return { id: teammate.id, name: teammate.name, role: teammate.role, ...(teammate.brief ? { brief: teammate.brief } : {}),
+      sessionId: teammate.sessionId, state, tools, ...(ticket ? { ticketId: ticket.id, ticketTitle: ticket.title, ...(ticket.ended ? { ticketEnded: true as const } : {}) } : {}),
       updatedAt: teammate.updatedAt }
   }
   /**
@@ -296,6 +423,37 @@ export class Team {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
       ?? owned.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
   }
+  /**
+   * The preset-inherited global tools a teammate's Session can see (the parent scope, as the Executor's own mask uses),
+   * plus names its policy already denies so the matrix can re-enable them. `orchestrator_team_report` is scoped to the
+   * Session and never listed: it is a mandatory report channel, not a switchable preset tool.
+   */
+  private async availableTools(teammate: Teammate): Promise<TeamToolInfo[]> {
+    const wake = this.host.sessions.wake
+    if (!wake) throw new UserError('teammateToolsUnavailable', { sessionId: teammate.sessionId })
+    const agent = await wake.call(this.host.sessions, teammate.sessionId)
+    const tools = agent.ctx?.tools
+    if (!tools) throw new UserError('teammateToolsUnavailable', { sessionId: teammate.sessionId })
+    const known = new Map<string, TeamToolInfo>()
+    // Parent scope: the preset-inherited globals (the Executor mask's universe). Own scope: the same set after masks
+    // plus the Session's scoped registrations. The union keeps currently-denied tools visible so they can be re-enabled.
+    for (const scope of [scopeParentOf(agent), scopeOf(agent.ctx)]) {
+      for (const schema of tools.schemas(scope)) {
+        if (schema.name === 'orchestrator_team_report' || schema.name === 'run_code') continue
+        if (!known.has(schema.name)) known.set(schema.name, { name: schema.name, ...(schema.description ? { description: schema.description } : {}) })
+      }
+    }
+    for (const denied of this.toolsDenyOf(teammate.sessionId)) if (!known.has(denied)) known.set(denied, { name: denied })
+    return [...known.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }
+  /** The planning gate for a teammate's attributable ticket; no ticket is no gate, so session-only reports remain possible. */
+  async readyGateForSession(sessionId: string): Promise<PlanningGate | undefined> {
+    const teammate = this.roster().find(item => item.sessionId === sessionId)
+    if (!teammate) return undefined
+    const ticket = this.ticketOf(teammate)
+    return ticket && !ticket.ended ? planningGate(ticket) : undefined
+  }
+
   /** The live tool surface of a teammate, including the report tool whose disappearance users can spot at a glance. */
   private toolsOf(agent: Agent): { count: number; hasReport: boolean } {
     try {

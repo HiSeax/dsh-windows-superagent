@@ -317,7 +317,7 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
     }),
     tool({
       name: 'orchestrator_ticket_create',
-      description: 'Create a ticket from your own judgement when no external trigger exists, for example an inspection finding or a small follow-up worth tracking separately. It starts a worker immediately and sends no acknowledgement, because it has no human source or channel.',
+      description: 'Create a ticket from your own judgement when no external trigger exists. It starts a worker immediately and sends no acknowledgement.',
       schema: z.object({
         title: z.string().trim().min(1).max(200).describe('Ticket title, at most 200 characters.'),
         worktree_name: WorktreeNameSchema,
@@ -325,13 +325,18 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
         note: RoutingNoteSchema.optional().describe('Optional routing background for the worker, at most 30 words.'),
         owner: z.string().trim().min(1).max(80).optional()
           .describe('The teammate this work belongs to, by name or id; its board card then shows the ticket.'),
+        program: z.string().trim().min(1).max(80).optional()
+          .describe('The Program this ticket advances, under programs/.'),
+        milestone: z.string().trim().min(1).max(40).optional()
+          .describe('The Program milestone id; needs program.'),
       }).strict(),
       execute: async args => {
         const owner = args.owner === undefined ? undefined : await teammateOf(host, args.owner)
         const ticket = host.engine.createTicket(`self-${randomBytes(8).toString('hex')}`, args.title,
-          WorktreeNameSchema.parse(args.worktree_name), args.assignment, args.note, owner?.id)
+          WorktreeNameSchema.parse(args.worktree_name), args.assignment, args.note, owner?.id, args.program, args.milestone)
         return { ticket_id: ticket.id, worktree_name: ticket.execution?.name ?? args.worktree_name,
-          ...(owner ? { owner: owner.name } : {}) }
+          ...(owner ? { owner: owner.name } : {}), ...(ticket.program ? { program: ticket.program } : {}),
+          ...(ticket.milestone ? { milestone: ticket.milestone } : {}) }
       },
     }),
     ...teamTools(host),

@@ -4,7 +4,7 @@
  */
 import type { PromptVersion } from './app/prompts.ts'
 import type { SettingsVersion } from './app/store.ts'
-import type { TeamReport, Teammate } from './app/team.ts'
+import type { TeamAudit, TeamReport, Teammate } from './app/team.ts'
 import type { SettingsSave } from './policy.ts'
 import type { Retry } from './sources/github.ts'
 
@@ -30,11 +30,11 @@ export const KV = {
   prompts: { revision: record<number>('prompt-revision'), version: family<PromptVersion, [revision: number]>('prompt-version:'),
     /** The built-in text of a prompt part an override was edited from, by its `base`, which shows what an upgrade changed. */
     builtIn: family<string, [base: string]>('prompt-built-in:') },
-  /** Runtime: the main Session's ID. */
-  runtime: { masterId: record<string>('master-id') },
-  /** Team: the roster, the last successful wake, and reports waiting for the main Session. */
+  /** Runtime: the main Session's ID and the instant of its last human/assistant message, used for the idle heartbeat. */
+  runtime: { masterId: record<string>('master-id'), activityAt: record<string>('master-activity-at') },
+  /** Team: the roster, the last successful wake, reports awaiting the main Session, and the panel's change audit. */
   team: { roster: record<Teammate[]>('team-roster'), lastWakeAt: record<string>('team-last-wake-at'),
-    reports: record<TeamReport[]>('team-reports') },
+    reports: record<TeamReport[]>('team-reports'), audit: record<TeamAudit[]>('team-audit') },
   /** Sessions: prompt revisions each Session has worked under, ordered oldest first; the last entry (`.at(-1)`) is its active revision. */
   sessions: { prompts: family<number[], [session: string]>('session-prompts:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */

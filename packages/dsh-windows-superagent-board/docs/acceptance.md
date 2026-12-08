@@ -36,16 +36,16 @@ sessions while none of their rows render and teammate/user rows still do.
 
 ## 1. Link into the desktop profile (user action)
 
-1. In `<your-home>\.dsh\profiles\desktop\package.json` add:
+1. In `C:\Users\xiao\.dsh\profiles\desktop\package.json` add:
    ```json
    "dsh-windows-superagent-board": "link:C:/Projects/superagent-board"
    ```
 2. Install:
    ```powershell
-   cd <your-home>\.dsh\profiles\desktop
+   cd C:\Users\xiao\.dsh\profiles\desktop
    pnpm install
    ```
-3. In `<your-home>\.dsh\profiles\desktop\cordis.patch.yml` add:
+3. In `C:\Users\xiao\.dsh\profiles\desktop\cordis.patch.yml` add:
    ```yaml
    - insert:
        - id: superagent-board
