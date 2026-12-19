@@ -273,18 +273,23 @@ describe('Team', () => {
     expect(h.waked).toEqual([['master']])
   })
 
-  it('does not wake when the setting is off or the main Session is running', async () => {
+  it('does not wake when the setting is off, and steers a running main Session', async () => {
     const off = host({ wakeOnReport: false })
     off.agents.set('master', { status: 'idle' })
     off.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'ready', summary: '完成了' })
     await new Promise(resolve => setTimeout(resolve, 100))
     expect(off.waked).toEqual([])
+    expect(off.prompted).toEqual([])
 
     const busy = host()
     busy.agents.set('master', { status: 'running' })
     busy.team.queueReport({ teammateId: 't-1', name: '甲', sessionId: 's-1', state: 'ready', summary: '完成了' })
     await new Promise(resolve => setTimeout(resolve, 100))
-    expect(busy.waked).toEqual([])
+    expect(busy.waked).toEqual([['master']])
+    expect(busy.prompted).toHaveLength(1)
+    expect(busy.prompted[0]!.slice(0, 2)).toEqual(['master', expect.stringMatching(/^team-decision:/)])
+    expect(busy.prompted[0]![2]).toContain('Team decision event')
+    expect(busy.prompted[0]![3]).toBe('steer')
   })
 
   it('keeps the report when waking fails and only warns', async () => {

@@ -104,6 +104,19 @@ export interface TeamReports {
   takePendingReports(): TeamReport[]
 }
 
+/** Whether this report needs the main Session to decide or act, rather than a progress note. */
+function isDecisionReport(report: TeamReport): boolean {
+  return report.state === 'ready' || (report.state === 'blocked' && report.question !== undefined && report.question.trim() !== '')
+}
+
+/** The steering event that makes the main Session process a delivery now instead of waiting for its next step. */
+export function decisionText(report: TeamReport): string {
+  return '[dsh-windows-superagent] Team decision event: process this report now.\n\n'
+    + `team-report ${report.id} · ${report.name} · ${report.state}\n${report.summary}`
+    + (report.question ? `\nQuestion: ${report.question}` : '')
+    + '\n\nDecide and act: reply to the teammate, route/ask the person, or update the ticket. Do not leave it as read-only.'
+}
+
 /** What `/team` reports about wake/report health. */
 export interface TeamStatus {
   lastWakeAt: string | null
@@ -355,31 +368,42 @@ export class Team {
     return report
   }
 
-  /** A teammate's delivery is a push signal: wake an idle main Session once per batch, never for progress reports. */
+  /** A teammate's delivery is a push signal: steer ready/blocked-question reports into the main Session, even while it runs. */
   private scheduleWake(report: TeamReport): void {
-    if (report.state !== 'ready' && !(report.state === 'blocked' && report.question)) return
+    if (!isDecisionReport(report)) return
     if (this.wakeTimer !== undefined || this.wakeInFlight) return
     if (this.host.wakeOnTeammateReport?.() === false) return
-    if (this.host.context.agents.get(this.host.masterId as SessionId)?.status !== 'idle') return
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined
       void this.wakeMaster()
     }, Team.WAKE_DEBOUNCE_MS)
   }
 
+  /** A report that needs a decision or a delivered result, unlike an ordinary progress report. */
+  private decisionReports(): TeamReport[] { return this.pendingReports().filter(isDecisionReport) }
+
   private async wakeMaster(): Promise<void> {
     if (this.host.wakeOnTeammateReport?.() === false) return
-    if (this.pendingReports().length === 0) return
-    if (this.host.context.agents.get(this.host.masterId as SessionId)?.status !== 'idle') return
     this.wakeInFlight = true
     try {
+      const reports = this.decisionReports()
+      if (reports.length === 0) return
       await this.host.sessions.wake?.(this.host.masterId)
+      for (const report of reports) {
+        await this.host.sessions.prompt(this.host.masterId, `team-decision:${report.id}`, decisionText(report), 'steer')
+        this.removeReport(report.id)
+      }
+      this.host.store.set(KV.team.lastWakeAt, new Date().toISOString())
     } catch (error) {
-      // A failed wake must not fail the teammate's report; the report stays queued for the next interaction.
-      this.host.context.logger?.warn('dsh-windows-superagent could not wake the main Session for a teammate report: %s', String(error))
+      // A failed steer must not fail the teammate's report; the remaining reports stay queued for the next interaction.
+      this.host.context.logger?.warn('dsh-windows-superagent could not steer the main Session for a teammate report: %s', String(error))
     } finally {
       this.wakeInFlight = false
     }
+  }
+
+  private removeReport(id: string): void {
+    this.host.store.set(KV.team.reports, this.pendingReports().filter(report => report.id !== id))
   }
 
   /** Removes and returns every queued report; the caller injects them into the main Session's turn. */
