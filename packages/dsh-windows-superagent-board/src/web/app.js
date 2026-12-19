@@ -253,9 +253,22 @@ function teamLayout(container) {
   return width < 1180 ? 'medium' : 'wide'
 }
 
+/** Root label for the CSS/debug surface: the compact column at phone width (375–430) is called mobile. */
+function rootLayoutLabel(layout) {
+  return layout === 'compact' && window.innerWidth <= 430 ? 'mobile' : layout
+}
+
+/** N>7 splits into left ceil(N/2) and right floor(N/2); narrow layouts stay one column. */
+function memberColumns(members, layout) {
+  if (members.length <= 7 || layout === 'compact') return { split: false, left: members, right: [] }
+  const leftCount = Math.ceil(members.length / 2)
+  return { split: true, left: members.slice(0, leftCount), right: members.slice(leftCount) }
+}
+
 function renderTeam() {
   const container = document.querySelector('#team')
   const layout = teamLayout(container)
+  document.documentElement.dataset.layout = rootLayoutLabel(layout)
   const signature = JSON.stringify({ roster, main, teamDown, aliases, temporaryWorkers, layout,
     tickets: (board?.tickets ?? []).map(ticket => [ticket.id, ticket.title, ticket.state, ticket.ownerMemberId, ticket.updatedAt]) })
   if (container.dataset.signature === signature && container.children.length > 0) return
@@ -274,17 +287,14 @@ function renderTeam() {
   const lead = leadRow() ?? rows[0]
   const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
   const workers = temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)).join('')
-  const split = members.length > 7 && layout !== 'compact'
+  const columns = memberColumns(members, layout)
+  const split = columns.split
   const leadHtml = lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
     (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
-  const lane = (name, rows) => `<div class="team-members${name === 'members-left' ? ' team-members-left' : name === 'members-right' ? ' team-members-right' : ''}" data-lane="${name}">${rows.map(row => memberCard(row, false)).join('')}</div>`
-  let membersHtml
-  if (split) {
-    const half = Math.ceil(members.length / 2)
-    membersHtml = lane('members-left', members.slice(0, half)) + leadHtml + lane('members-right', members.slice(half))
-  } else {
-    membersHtml = leadHtml + lane('members', members)
-  }
+  const lane = (name, laneRows) => `<div class="team-members${name === 'members-left' ? ' team-members-left' : name === 'members-right' ? ' team-members-right' : ''}" data-lane="${name}">${laneRows.map(row => memberCard(row, false)).join('')}</div>`
+  const membersHtml = split
+    ? lane('members-left', columns.left) + leadHtml + lane('members-right', columns.right)
+    : leadHtml + lane('members', members)
   container.className = 'team-tree'
   container.dataset.layout = split ? 'split' : 'single'
   container.dataset.density = layout
@@ -303,6 +313,7 @@ let signalGradientSeq = 0
 let signalTimers = []
 let signalPackets = []
 let signalFrame = 0
+let edgeScrollFrame = 0
 
 function stopEdgeSignals() {
   for (const timer of signalTimers) clearTimeout(timer)
@@ -404,6 +415,17 @@ function startEdgeSignals(svg, index) {
   signalTimers.push(timer)
 }
 
+/** A card scrolled out of its lane has no visible edge target: skip it so no line leaks past the lane clip. */
+function edgeCardVisible(card) {
+  const lane = card.closest('.team-members')
+  if (lane === null) return true
+  const laneRect = lane.getBoundingClientRect()
+  const cardRect = card.getBoundingClientRect()
+  const centreX = cardRect.left + cardRect.width / 2
+  const centreY = cardRect.top + cardRect.height / 2
+  return centreX >= laneRect.left - 1 && centreX <= laneRect.right + 1 && centreY >= laneRect.top - 1 && centreY <= laneRect.bottom + 1
+}
+
 function drawEdges() {
   stopEdgeSignals()
   const tree = document.querySelector('#team.team-tree')
@@ -423,26 +445,50 @@ function drawEdges() {
   svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))
+  const vertical = tree.dataset.layout === 'single' && tree.dataset.density === 'compact'
   const lead = leadCard.getBoundingClientRect()
   const leadLeft = lead.left - box.left
   const leadRight = lead.right - box.left
-  const y1 = lead.top - box.top + lead.height / 2
+  const leadCentreX = lead.left - box.left + lead.width / 2
+  const leadCentreY = lead.top - box.top + lead.height / 2
+  const leadHalo = leadCard.classList.contains('is-running') ? 10 : 2
   svg.innerHTML = '<defs id="edge-signal-defs">' + SIGNAL_GLOW + '</defs>' + cards.map((card, index) => {
+    if (!edgeCardVisible(card)) return ''
     const rect = card.getBoundingClientRect()
-    const leftLane = card.closest('.team-members-left') !== null
-    const x1 = leftLane ? leadLeft : leadRight
-    const x2 = leftLane ? rect.right - box.left + 3 : rect.left - box.left - 3
-    const y2 = rect.top - box.top + rect.height / 2
     const state = card.dataset.state ?? 'idle'
     const live = state === 'working'
-    const middle = x1 + (x2 - x1) / 2
-    const d = 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+    let x1
+    let y1
+    let x2
+    let y2
+    let d
+    let signalD
+    if (vertical) {
+      // Narrow/mobile single column: the lead sits above the members, so edges drop straight down the centre.
+      x1 = leadCentreX
+      y1 = lead.bottom - box.top + leadHalo
+      x2 = rect.left - box.left + rect.width / 2
+      y2 = rect.top - box.top - 3
+      const middle = (y1 + y2) / 2
+      d = 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + x1.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+      const signalStartY = y1 - Math.max(0, lead.height - 26)
+      signalD = 'M ' + x1.toFixed(1) + ' ' + signalStartY.toFixed(1) + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' C ' + x1.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+    } else {
+      const leftSide = rect.left + rect.width / 2 < lead.left + lead.width / 2
+      x1 = leftSide ? leadLeft : leadRight
+      y1 = leadCentreY
+      x2 = leftSide ? rect.right - box.left + 3 : rect.left - box.left - 3
+      y2 = rect.top - box.top + rect.height / 2
+      const middle = x1 + (x2 - x1) / 2
+      d = 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+      // Extend the real curve backwards horizontally inside the lead; the straight lead-in shares the curve's
+      // tangent at x1, so the digits stay on the visible line as they emerge.
+      const signalStart = leftSide ? x1 + Math.max(0, lead.width - 26) : x1 - Math.max(0, lead.width - 26)
+      signalD = 'M ' + signalStart.toFixed(1) + ' ' + y1.toFixed(1) + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+    }
     if (!live) return '<path class="edge edge-idle" data-state="' + state + '" d="' + d + '" />'
-    // Extend the real curve backwards horizontally inside the lead; the straight lead-in shares the curve's
-    // tangent at x1, so the digits stay on the visible line as they emerge.
-    const signalStart = leftLane ? x1 + Math.max(0, lead.width - 26) : x1 - Math.max(0, lead.width - 26)
-    const signalD = 'M ' + signalStart.toFixed(1) + ' ' + y1.toFixed(1) + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-      ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
     return '<path class="edge edge-live" id="edge-live-' + index + '" data-state="' + state + '" d="' + d + '" />' +
       '<path class="edge-signal-path" id="edge-signal-' + index + '" data-state="' + state + '" d="' + signalD + '" />' +
       '<circle class="edge-dot" cx="' + x2.toFixed(1) + '" cy="' + y2.toFixed(1) + '" r="2" />' +
@@ -476,6 +522,28 @@ function drawEdges() {
 }
 
 window.addEventListener('resize', () => { renderTeam(); requestAnimationFrame(drawEdges) })
+
+/** A scrolled member lane moves its cards; redraw so edges follow the visible rows instead of stale positions. */
+document.addEventListener('scroll', event => {
+  const target = event.target
+  if (!(target instanceof Element) || !target.classList.contains('team-members')) return
+  if (edgeScrollFrame !== 0) return
+  edgeScrollFrame = requestAnimationFrame(() => { edgeScrollFrame = 0; drawEdges() })
+}, true)
+
+if (typeof ResizeObserver !== 'undefined') {
+  const team = document.querySelector('#team')
+  if (team !== null) {
+    let lastWidth = -1
+    new ResizeObserver(() => {
+      const width = Math.round(team.clientWidth)
+      if (width === lastWidth) return
+      lastWidth = width
+      renderTeam()
+      requestAnimationFrame(drawEdges)
+    }).observe(team)
+  }
+}
 
 /* ---------- Card order: every card is one whole block, dragged or keyed to reorder inside its lane ---------- */
 
@@ -517,6 +585,32 @@ function saveLaneOrder(lane) {
   }
 }
 
+/**
+ * Cross-column member drag: the global order keeps ceil(N/2) in the left lane and floor(N/2) on the right, so
+ * dropping at slot k in a lane places the card at global index k (left) or leftCount + k (right); the displaced
+ * card rolls into the other column on the next render.
+ */
+function saveCrossLaneOrder(card, toLane, placeholder) {
+  const left = document.querySelector('#team [data-lane="members-left"]')
+  const right = document.querySelector('#team [data-lane="members-right"]')
+  if (!(left instanceof HTMLElement) || !(right instanceof HTMLElement) || !(toLane instanceof HTMLElement)) return false
+  if (toLane !== left && toLane !== right) return false
+  const siblings = cardsIn(toLane)
+  const slot = siblings.findIndex(item => (item.compareDocumentPosition(placeholder) & Node.DOCUMENT_POSITION_PRECEDING) !== 0)
+  const position = slot < 0 ? siblings.length : slot
+  const ids = []
+  for (const lane of [left, right]) {
+    for (const item of cardsIn(lane)) if (item !== card) ids.push(item.dataset.orderKey)
+  }
+  const leftCount = Math.ceil((ids.length + 1) / 2)
+  const index = toLane === left
+    ? Math.max(0, Math.min(position, leftCount - 1))
+    : Math.max(leftCount, Math.min(leftCount + position, ids.length))
+  ids.splice(index, 0, card.dataset.orderKey)
+  saveOrder('members', ids)
+  return true
+}
+
 /** Applies one lane's saved order; rows it does not know yet keep their feed order after the known ones. */
 function orderedByLane(lane, rows, idOf) {
   const saved = readOrder()[lane]
@@ -533,7 +627,7 @@ const laneOf = element => element instanceof Element ? element.closest('[data-la
 const cardsIn = lane => Array.from(lane.children).filter(child => isCard(child) && !child.classList.contains('is-dragging'))
 const laneIds = lane => cardsIn(lane).map(card => card.dataset.orderKey)
 
-const drag = { el: null, lane: null, placeholder: null, pointerId: -1, startX: 0, startY: 0, left: 0, top: 0, width: 0, height: 0, moved: false }
+const drag = { el: null, lane: null, originLane: null, placeholder: null, pointerId: -1, startX: 0, startY: 0, left: 0, top: 0, width: 0, height: 0, moved: false }
 let swallowClick = false
 
 function beginPress(event, card) {
@@ -542,6 +636,7 @@ function beginPress(event, card) {
   const rect = card.getBoundingClientRect()
   drag.el = card
   drag.lane = lane
+  drag.originLane = lane
   drag.pointerId = event.pointerId
   drag.startX = event.clientX
   drag.startY = event.clientY
@@ -572,11 +667,24 @@ function liftCard() {
   card.style.height = drag.height + 'px'
 }
 
-/** Moves the placeholder to the slot the pointer is over; the lane bounds keep a drag from leaving its column. */
+/** Moves the placeholder to the slot the pointer is over; a split member drag may cross into the other column. */
 function movePlaceholder(event) {
-  const lane = drag.lane
+  let lane = drag.lane
   const placeholder = drag.placeholder
   if (!(lane instanceof HTMLElement) || !(placeholder instanceof HTMLElement)) return
+  const memberLanes = lane.classList.contains('team-members')
+    ? Array.from(document.querySelectorAll('#team .team-members'))
+    : []
+  if (memberLanes.length > 1) {
+    const target = memberLanes.find(candidate => {
+      const rect = candidate.getBoundingClientRect()
+      return event.clientX >= rect.left - 24 && event.clientX <= rect.right + 24 &&
+        event.clientY >= rect.top - 24 && event.clientY <= rect.bottom + 24
+    })
+    if (target === undefined) return
+    lane = target
+    drag.lane = target
+  }
   const bounds = lane.getBoundingClientRect()
   if (event.clientY < bounds.top - 24 || event.clientY > bounds.bottom + 24) return
   const siblings = cardsIn(lane)
@@ -591,6 +699,7 @@ function movePlaceholder(event) {
 function endDrag(commit) {
   const card = drag.el
   const lane = drag.lane
+  const originLane = drag.originLane
   const placeholder = drag.placeholder
   const moved = drag.moved
   if (card instanceof HTMLElement) {
@@ -601,15 +710,25 @@ function endDrag(commit) {
     card.style.height = ''
   }
   if (moved && commit && card instanceof HTMLElement && placeholder instanceof HTMLElement && lane instanceof HTMLElement) {
-    lane.insertBefore(card, placeholder)
-    saveLaneOrder(lane)
-    drawEdges()
+    const crossedColumns = originLane instanceof HTMLElement && originLane !== lane &&
+      originLane.classList.contains('team-members') && lane.classList.contains('team-members')
+    if (crossedColumns && saveCrossLaneOrder(card, lane, placeholder)) {
+      // Re-render so the fixed ceil/floor split applies the saved global order immediately.
+      const team = document.querySelector('#team')
+      if (team instanceof HTMLElement) team.dataset.signature = ''
+      renderTeam()
+    } else {
+      lane.insertBefore(card, placeholder)
+      saveLaneOrder(lane)
+      drawEdges()
+    }
     swallowClick = true
     setTimeout(() => { swallowClick = false }, 0)
   }
   placeholder?.remove()
   drag.el = null
   drag.lane = null
+  drag.originLane = null
   drag.placeholder = null
   drag.pointerId = -1
   drag.moved = false
