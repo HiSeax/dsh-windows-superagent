@@ -113,9 +113,20 @@ describe('layout v2 CSS', () => {
 
   it('keeps N>7 split in compact/sidebar width by shrinking cards instead of stacking', () => {
     expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] {')
-    expect(css).toContain('--member-card-w: clamp(98px, 27vw, 180px);')
-    expect(css).toContain('--lead-card-w: clamp(98px, 27vw, 180px);')
+    expect(css).toContain('--lane-gap: clamp(24px, 4.8vw, 44px);')
+    expect(css).toContain('--member-card-w: clamp(80px, calc((100vw - var(--lane-gap) - var(--lane-gap) - 24px) / 3), 180px);')
+    expect(css).toContain('--lead-card-w: var(--member-card-w);')
     expect(css).toMatch(/#team\.team-tree\[data-layout="split"\]\[data-density="compact"\] \.team-members \{[\s\S]*?overflow-y: visible;/)
+  })
+
+  it('keeps horizontal room for right-angle lead connectors at every density', () => {
+    expect(css).toContain('column-gap: clamp(40px, 5vw, 120px);')
+    expect(css).toContain('column-gap: clamp(32px, 3vw, 48px);')
+    expect(css).toContain('column-gap: var(--lane-gap);')
+    expect(source).toContain('function horizontalEdgePath(x1, y1, x2, y2, bendX)')
+    expect(source).toContain('function verticalEdgePath(x1, y1, x2, y2, bendY)')
+    expect(source).toContain("' L ' + bendX.toFixed(1) + ' ' + y2.toFixed(1) +")
+    expect(source).not.toContain("' C '")
   })
 
   it('centres the lead in the member row and keeps temporary workers below it', () => {

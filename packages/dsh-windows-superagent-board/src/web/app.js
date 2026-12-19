@@ -432,6 +432,22 @@ function edgeCardVisible(card) {
   return centreX >= laneRect.left - 1 && centreX <= laneRect.right + 1 && centreY >= laneRect.top - 1 && centreY <= laneRect.bottom + 1
 }
 
+/** A lead-to-member connector bends horizontally at the gap, then vertically, then horizontally into the card. */
+function horizontalEdgePath(x1, y1, x2, y2, bendX) {
+  return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+    ' L ' + bendX.toFixed(1) + ' ' + y1.toFixed(1) +
+    ' L ' + bendX.toFixed(1) + ' ' + y2.toFixed(1) +
+    ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+}
+
+/** A lead-above-members connector drops vertically, crosses at the midpoint, then drops into the card. */
+function verticalEdgePath(x1, y1, x2, y2, bendY) {
+  return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+    ' L ' + x1.toFixed(1) + ' ' + bendY.toFixed(1) +
+    ' L ' + x2.toFixed(1) + ' ' + bendY.toFixed(1) +
+    ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+}
+
 function drawEdges() {
   stopEdgeSignals()
   const tree = document.querySelector('#team.team-tree')
@@ -476,10 +492,13 @@ function drawEdges() {
       x2 = rect.left - box.left + rect.width / 2
       y2 = rect.top - box.top - 3
       const middle = (y1 + y2) / 2
-      d = 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + x1.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+      d = verticalEdgePath(x1, y1, x2, y2, middle)
       const signalStartY = y1 - Math.max(0, lead.height - 26)
-      signalD = 'M ' + x1.toFixed(1) + ' ' + signalStartY.toFixed(1) + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-        ' C ' + x1.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + middle.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+      signalD = 'M ' + x1.toFixed(1) + ' ' + signalStartY.toFixed(1) +
+        ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' L ' + x1.toFixed(1) + ' ' + middle.toFixed(1) +
+        ' L ' + x2.toFixed(1) + ' ' + middle.toFixed(1) +
+        ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
     } else {
       const leftSide = rect.left + rect.width / 2 < lead.left + lead.width / 2
       x1 = leftSide ? leadLeft : leadRight
@@ -487,12 +506,15 @@ function drawEdges() {
       x2 = leftSide ? rect.right - box.left + 3 : rect.left - box.left - 3
       y2 = rect.top - box.top + rect.height / 2
       const middle = x1 + (x2 - x1) / 2
-      d = 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
-      // Extend the real curve backwards horizontally inside the lead; the straight lead-in shares the curve's
-      // tangent at x1, so the digits stay on the visible line as they emerge.
+      d = horizontalEdgePath(x1, y1, x2, y2, middle)
+      // Extend the real connector backwards horizontally inside the lead; the lead-in shares the elbow's
+      // first segment so the digits stay on the visible line as they emerge.
       const signalStart = leftSide ? x1 + Math.max(0, lead.width - 26) : x1 - Math.max(0, lead.width - 26)
-      signalD = 'M ' + signalStart.toFixed(1) + ' ' + y1.toFixed(1) + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-        ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+      signalD = 'M ' + signalStart.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' L ' + middle.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' L ' + middle.toFixed(1) + ' ' + y2.toFixed(1) +
+        ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
     }
     if (!live) return '<path class="edge edge-idle" data-state="' + state + '" d="' + d + '" />'
     return '<path class="edge edge-live" id="edge-live-' + index + '" data-state="' + state + '" d="' + d + '" />' +
