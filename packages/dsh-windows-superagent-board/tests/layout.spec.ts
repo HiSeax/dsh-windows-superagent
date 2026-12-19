@@ -87,7 +87,7 @@ describe('layout v2 member columns', () => {
 describe('layout v2 CSS', () => {
   it('centres the lead between two split lanes with >=190px member cards', () => {
     expect(css).toContain('#team.team-tree[data-layout="split"] {')
-    expect(css).toContain('grid-template-columns: var(--member-card-w) var(--lead-card-w) var(--member-card-w);')
+    expect(css).toContain('grid-template-columns: minmax(0, var(--member-card-w)) minmax(0, var(--lead-card-w)) minmax(0, var(--member-card-w));')
     expect(css).toContain('justify-content: center;')
     expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \{[\s\S]*?--member-card-w: 202px;/)
     expect(css).toMatch(/#team\.team-tree\[data-layout="split"\]\[data-density="medium"\] \{[\s\S]*?--lead-card-w: 190px;/)
@@ -114,9 +114,20 @@ describe('layout v2 CSS', () => {
   it('keeps N>7 split in compact/sidebar width by shrinking cards instead of stacking', () => {
     expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] {')
     expect(css).toContain('--lane-gap: clamp(24px, 4.8vw, 44px);')
-    expect(css).toContain('--member-card-w: clamp(80px, calc((100vw - var(--lane-gap) - var(--lane-gap) - 24px) / 3), 180px);')
-    expect(css).toContain('--lead-card-w: var(--member-card-w);')
+    expect(css).toContain('--member-card-w: 180px;')
+    expect(css).toContain('--lead-card-w: 180px;')
     expect(css).toMatch(/#team\.team-tree\[data-layout="split"\]\[data-density="compact"\] \.team-members \{[\s\S]*?overflow-y: visible;/)
+  })
+
+  it('fits split lanes inside the team box by shrinking flexible tracks instead of overflowing', () => {
+    // The compact card width must come from the container, not 100vw: main padding and the scrollbar make
+    // 100vw wider than the team content box, which pushed the outer lanes outside the team at 658/500/390.
+    expect(css).not.toContain('100vw - var(--lane-gap)')
+    expect(css).toContain('grid-template-columns: minmax(0, var(--member-card-w)) minmax(0, var(--lead-card-w)) minmax(0, var(--member-card-w));')
+    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \.team-members \{[\s\S]*?width: 100%;/)
+    expect(css).toContain('#team.team-tree[data-layout="split"] .team-lead { flex: none; width: 100%; }')
+    expect(css).toContain('#team.team-tree[data-layout="split"] .team-lead .card {\n  width: 100%;')
+    expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] .team-lead .card {\n  width: 100%;')
   })
 
   it('keeps horizontal room for right-angle lead connectors at every density', () => {
@@ -158,5 +169,87 @@ describe('layout v2 CSS', () => {
     expect(source).toContain('crossedColumns && saveCrossLaneOrder(card, lane, placeholder)')
     expect(source).toContain("saveOrder('members', ids)")
     expect(source).toContain("if (typeof ResizeObserver !== 'undefined')")
+  })
+})
+
+describe('right-angle connector geometry', () => {
+  const radius = Number(/const EDGE_FILLET_RADIUS = (\d+)/.exec(source)?.[1])
+  const builders = new Function('EDGE_FILLET_RADIUS', `return {
+    horizontalEdgePath: ${pageFunctionSource('horizontalEdgePath')},
+    verticalEdgePath: ${pageFunctionSource('verticalEdgePath')},
+  }`)(radius) as {
+    horizontalEdgePath: (x1: number, y1: number, x2: number, y2: number, bendX: number) => string
+    verticalEdgePath: (x1: number, y1: number, x2: number, y2: number, bendY: number) => string
+  }
+  type Point = { x: number; y: number }
+  const parse = (d: string) => {
+    const tokens = d.match(/[A-Za-z]|-?\d+(?:\.\d+)?/g) ?? []
+    const lines: { a: Point; b: Point }[] = []
+    const fillets: { a: Point; c: Point; b: Point }[] = []
+    const letters = tokens.filter(token => /[A-Za-z]/.test(token))
+    let index = 0
+    let command = ''
+    let current: Point = { x: 0, y: 0 }
+    while (index < tokens.length) {
+      if (/[A-Za-z]/.test(tokens[index])) command = tokens[index++]
+      if (command === 'M') {
+        current = { x: Number(tokens[index]), y: Number(tokens[index + 1]) }
+        index += 2
+      } else if (command === 'L') {
+        const next = { x: Number(tokens[index]), y: Number(tokens[index + 1]) }
+        lines.push({ a: current, b: next })
+        current = next
+        index += 2
+      } else if (command === 'Q') {
+        const control = { x: Number(tokens[index]), y: Number(tokens[index + 1]) }
+        const next = { x: Number(tokens[index + 2]), y: Number(tokens[index + 3]) }
+        fillets.push({ a: current, c: control, b: next })
+        current = next
+        index += 4
+      } else {
+        throw new Error(`unexpected path command ${command}`)
+      }
+    }
+    return { letters, lines, fillets }
+  }
+  const horizontal = (a: Point, b: Point) => Math.abs(a.y - b.y) < 0.11 && Math.abs(a.x - b.x) > 0.11
+  const vertical = (a: Point, b: Point) => Math.abs(a.x - b.x) < 0.11 && Math.abs(a.y - b.y) > 0.11
+
+  it('uses only right-angle M/L/Q commands, no bezier or diagonal runs', () => {
+    const paths = [
+      builders.horizontalEdgePath(400, 300, 220, 120, 310),
+      builders.horizontalEdgePath(200, 120, 380, 300, 290),
+      builders.horizontalEdgePath(400, 200, 220, 200, 310),
+      builders.verticalEdgePath(100, 80, 180, 200, 140),
+      builders.verticalEdgePath(100, 80, 100, 200, 140),
+    ]
+    for (const d of paths) {
+      expect(d).not.toMatch(/[CcSsTtAa]/)
+      const { letters, lines, fillets } = parse(d)
+      expect(letters.every(letter => letter === 'M' || letter === 'L' || letter === 'Q')).toBe(true)
+      for (const line of lines) {
+        expect(horizontal(line.a, line.b) || vertical(line.a, line.b) || (Math.abs(line.a.x - line.b.x) < 0.11 && Math.abs(line.a.y - line.b.y) < 0.11)).toBe(true)
+      }
+      for (const fillet of fillets) {
+        const first = { x: fillet.c.x - fillet.a.x, y: fillet.c.y - fillet.a.y }
+        const second = { x: fillet.b.x - fillet.c.x, y: fillet.b.y - fillet.c.y }
+        // Each fillet joins one horizontal and one vertical tangent, and never exceeds the 6px radius.
+        expect((Math.abs(first.y) < 0.11 && Math.abs(first.x) > 0.11 && Math.abs(second.x) < 0.11 && Math.abs(second.y) > 0.11) ||
+          (Math.abs(first.x) < 0.11 && Math.abs(first.y) > 0.11 && Math.abs(second.y) < 0.11 && Math.abs(second.x) > 0.11)).toBe(true)
+        expect(Math.hypot(first.x, first.y)).toBeLessThanOrEqual(radius + 0.05)
+        expect(Math.hypot(second.x, second.y)).toBeLessThanOrEqual(radius + 0.05)
+      }
+    }
+  })
+
+  it('starts and ends on the exact anchor points and keeps the gap bend at the midpoint', () => {
+    const d = builders.horizontalEdgePath(400, 300, 220, 120, 310)
+    const { lines, fillets } = parse(d)
+    expect(lines[0].a).toEqual({ x: 400, y: 300 })
+    expect(lines[lines.length - 1].b).toEqual({ x: 220, y: 120 })
+    // Lead-side run is horizontal on y1, trunk runs vertically on bendX, card-side run is horizontal on y2.
+    expect(lines[0].b.y).toBe(300)
+    expect(lines.some(line => line.a.x === 310 && line.b.x === 310)).toBe(true)
+    expect(fillets.length).toBe(2)
   })
 })

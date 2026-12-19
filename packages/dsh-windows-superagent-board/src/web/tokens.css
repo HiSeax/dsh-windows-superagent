@@ -910,7 +910,7 @@ section { margin-bottom: 24px; }
   --member-card-h: 70px;
   --member-gap: 4px;
   display: grid;
-  grid-template-columns: var(--member-card-w) var(--lead-card-w) var(--member-card-w);
+  grid-template-columns: minmax(0, var(--member-card-w)) minmax(0, var(--lead-card-w)) minmax(0, var(--member-card-w));
   column-gap: clamp(40px, 5vw, 120px);
   row-gap: 0;
   justify-content: center;
@@ -937,7 +937,7 @@ section { margin-bottom: 24px; }
   column-gap: clamp(32px, 3vw, 48px);
 }
 #team.team-tree[data-layout="split"] .team-members {
-  width: var(--member-card-w);
+  width: 100%;
   padding: 0 2px 0 0;
   gap: var(--member-gap);
   max-height: calc(100vh - 460px);
@@ -954,9 +954,9 @@ section { margin-bottom: 24px; }
 }
 /* Keep the running halo inside the card box: a scrollable lane must not grow by the 5.6px glow. */
 #team.team-tree[data-layout="split"] .team-members .card.is-running::after { inset: 0; }
-#team.team-tree[data-layout="split"] .team-lead { flex: none; }
+#team.team-tree[data-layout="split"] .team-lead { flex: none; width: 100%; }
 #team.team-tree[data-layout="split"] .team-lead .card {
-  width: var(--lead-card-w);
+  width: 100%;
   min-height: 96px;
 }
 #team.team-tree[data-layout="split"] .member-name { font-size: 13px; line-height: 17px; }
@@ -995,11 +995,11 @@ section { margin-bottom: 24px; }
 #team.team-tree[data-layout="single"][data-density="compact"] .team-lead .card { width: 100%; }
 #team.team-tree[data-layout="single"][data-density="compact"] .team-members .card { min-width: min(320px, 100%); }
 
-/* Sidebar/narrow split: keep left | lead | right; shrink cards instead of stacking. */
+/* Sidebar/narrow split: keep left | lead | right; the flexible tracks shrink cards to fit the container. */
 #team.team-tree[data-layout="split"][data-density="compact"] {
   --lane-gap: clamp(24px, 4.8vw, 44px);
-  --member-card-w: clamp(80px, calc((100vw - var(--lane-gap) - var(--lane-gap) - 24px) / 3), 180px);
-  --lead-card-w: var(--member-card-w);
+  --member-card-w: 180px;
+  --lead-card-w: 180px;
   --member-card-h: 64px;
   --member-gap: 4px;
   column-gap: var(--lane-gap);
@@ -1007,7 +1007,7 @@ section { margin-bottom: 24px; }
   padding-right: 12px;
 }
 #team.team-tree[data-layout="split"][data-density="compact"] .team-members {
-  width: var(--member-card-w);
+  width: 100%;
   max-height: none;
   overflow-x: hidden;
   overflow-y: visible;
@@ -1019,7 +1019,7 @@ section { margin-bottom: 24px; }
   gap: 1px;
 }
 #team.team-tree[data-layout="split"][data-density="compact"] .team-lead .card {
-  width: var(--lead-card-w);
+  width: 100%;
   min-height: 76px;
   padding: 5px 7px;
 }
