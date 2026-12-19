@@ -58,6 +58,8 @@ const BANNED: [rule: string, where: RegExp, phrase: RegExp][] = [
 ]
 /** Known failures tolerated for now, by the file that owns the text; keep empty. */
 const KNOWN_FAILURES: [owner: string, failure: string][] = []
+/** Team tools the deployment's built-in orchestrator prompt names; the deployment's team runtime provides them, not this package. */
+const DEPLOYMENT_TOOLS = new Set(['orchestrator_team_message', 'orchestrator_team_list', 'orchestrator_ticket_create'])
 
 const MEMBER = 'ou_alice', CHAT = 'oc_team'
 const feishu = (id: string, text: string, overrides: Record<string, unknown> = {}) => feishuTrigger({ message_id: `om_${id}`, chat_id: CHAT,
@@ -319,7 +321,9 @@ function failures(): Map<string, string> {
   const variables = new Set(host.runtime.ticketEnvironment(host.runtime.store.tickets.get(sessions.a)!).map(variable => variable.key))
   for (const { where, owner, role, text } of surfaces) {
     const fail = (problem: string) => found.set(`${where}: ${problem}`, owner)
-    for (const [token] of text.matchAll(/\borchestrator_[a-z_]+/g)) if (!registered(token)) fail(`${token} is not a tool`)
+    for (const [token] of text.matchAll(/\borchestrator_[a-z_]+/g)) {
+      if (!registered(token) && !(where === 'orchestrator prompt runtime/orchestrator' && DEPLOYMENT_TOOLS.has(token))) fail(`${token} is not a tool`)
+    }
     for (const [, name, values] of text.matchAll(/\b([a-z_]+)[=:] ?([a-z][a-z/-]*)/g)) {
       for (const value of options.has(name!) ? values!.split('/') : []) {
         if (!options.get(name!)!.has(value)) fail(`${name}=${value} is not an option`)
