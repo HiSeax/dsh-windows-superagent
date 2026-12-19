@@ -1598,6 +1598,15 @@ it('applies a teammate tool policy as a deny mask, keeps the report tool, and re
   expect((await api('PUT', `team/${teammate!.id}/tools`, { allow: [] })).status).toBe(400)
 })
 
+it('rejects mnemon tools on a member Session but leaves ordinary tools alone', async () => {
+  await runtime.team.add({ name: 'Memory Denied', role: 'Member' })
+  const [teammate] = await runtime.team.list()
+  const guard = guards.get(teammate!.sessionId)!
+  expect(guard({ name: 'mnemon_runtime_memory' } as never)).toMatch(/Mnemon memory is disabled/)
+  expect(guard({ name: 'mnemon_recall' } as never)).toMatch(/Mnemon memory is disabled/)
+  expect(guard({ name: 'read' } as never)).toBeUndefined()
+})
+
 it('gives an explicit ticket\'s worker a prompt without the limits of an inferred Mandate', async () => {
   const { sessionId } = await acceptedTicket()
   await runtime.idle()

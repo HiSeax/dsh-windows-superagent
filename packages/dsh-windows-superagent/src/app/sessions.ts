@@ -24,6 +24,12 @@ import type { TeamReports, TeammateBrief } from './team.ts'
 import { KV } from '../kv.ts'
 import type { RegisterTool, Tool } from './tools/tool.ts'
 
+/** Member Sessions never own mnemon memory; the main Session is the only memory owner. */
+const MEMBER_MEMORY_DENIED = 'Mnemon memory is disabled for member Sessions; only the main Session owns memory.'
+const isMnemonTool = (name: string | undefined): boolean => typeof name === 'string' && name.startsWith('mnemon_')
+const denyMemberMemory = (execution: { name?: string }): string | undefined =>
+  isMnemonTool(execution.name) ? MEMBER_MEMORY_DENIED : undefined
+
 /** Host dependencies used by `Sessions`. */
 export interface SessionsHost {
   /** DSH Cordis context: sessions, agents, persistence, and their events. */
@@ -442,6 +448,7 @@ export class Sessions {
   private decorateTeammate(agent: Agent, brief: TeammateBrief): void {
     const binding: SessionBinding = { disposers: [], teammate: true }
     this.bindings.set(agent, binding)
+    binding.disposers.push(agent.ctx.tools.guard(denyMemberMemory))
     binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-windows-superagent-teammate', order: 9_000, interpolate: false,
       text: teammateSection(() => this.host.teammate?.(agent.id),
         () => this.ctx.logger.warn('dsh-windows-superagent teammate %s is missing from the roster while its prompt section composes; its teammate section is empty', agent.id)) }))
@@ -621,7 +628,7 @@ export class Sessions {
     const configured = this.host.toolAllow?.('worker') ?? WORK_TOOLS
     const available = new Set(configured.filter(name => agent.ctx.tools.get(name, parent) !== undefined))
     const allow = resolveToolAllow([...configured], available, WORK_TOOLS)
-    return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(() => {
+    return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(denyMemberMemory), agent.ctx.tools.guard(() => {
       const current = store.tickets.get(ticketId)
       return !current || !liveTicket(current) ? 'Ticket ended; new work needs a new authorized ticket' : undefined
     })]
