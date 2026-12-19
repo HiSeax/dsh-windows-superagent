@@ -334,7 +334,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/app/settings-history.ts` | `policyHistory`: each saved settings revision with what it changed from the one before |
 | `src/app/prompts.ts` | Prompts, `builtInParts`, the built-in parts a team may override, and `promptParts`, the order of a role's prompt sections |
 | `src/app/context.ts` | The built-in prompt text, read from `prompts/`, and the transcript entries Sessions read |
-| `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
+| `src/app/skill-files.ts` | Packaged text: `promptFile` joins a file's one-sentence lines into paragraphs, `promptExactFile` reads a deployed prompt verbatim, and the bundled skills |
 | `src/app/sessions.ts` | Sessions, the decoration a teammate Session reads its brief from, and the report tool it answers with |
 | `src/app/team.ts` | `Team`: the persisted roster of teammates, each running in its own DSH Session, with the runtime add, edit, remove, list and message operations that need no restart; a row is `running` while its Session's turn or any direct child subagent still has an Agent, `idle` when loaded otherwise, and `stored` when not loaded. `queueReport` persists the report and, when `wakeOnTeammateReport` is on, coalesces a ready/blocked-question delivery into one steer decision event for the main Session, including while it is running |
 | `src/app/delivery.ts` | `AgentDelivery`: delivers a message to a DeepSeek Harness agent once per request id, also across a restored Session |
@@ -642,7 +642,7 @@ Workers receive assignments and Inputs inline. The first message includes the ti
 
 There is no tool for dismissing an unavailable Decision, rerunning setup, refreshing Source display names, or sending an Executor-owned human follow-up to Eval. The last action is deliberately refused by `orchestrator_trigger_requeue`. Other panel actions have equivalent tools.
 
-Most built-in instructions live in `prompts/*.md`, with one sentence per line joined by `promptFile`. Source skills live in `skills/dsh-windows-superagent-*/SKILL.md`. Tool descriptions and fixed notices such as restart recovery notes remain in code. Assessment instructions live only in `prompts/admission.md`.
+Most fixed instructions live in `prompts/*.md`, with one sentence per line joined by `promptFile`. The two role prompts and the three team sections are read verbatim by `promptExactFile` so the shipped defaults match the deployed revision-12 text; `prompts/team/delivery-legacy.md` is a frozen migration asset. Source skills live in `skills/dsh-windows-superagent-*/SKILL.md`. Tool descriptions and fixed notices such as restart recovery notes remain in code. Assessment instructions live only in `prompts/admission.md`.
 
 `tests/model-surface.spec.ts` checks these surfaces for drift. [004 Prompts](004-prompts.md) explains the team's editable parts.
 

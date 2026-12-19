@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -8,7 +9,7 @@ import { USER_ERRORS, UserError } from '../src/core/index.ts'
 import { KV } from '../src/kv.ts'
 import { SettingsSchema, policyVersion } from '../src/policy.ts'
 import { guides, handoffPolicy, mainAdmissionPolicy, masterPrompt, sharedPrompt, workerPrompt } from '../src/app/context.ts'
-import { promptFile } from '../src/app/skill-files.ts'
+import { promptExactFile, promptFile } from '../src/app/skill-files.ts'
 import { packagePath } from '../src/infra/paths.ts'
 import type { Variable } from '../src/app/execution-environment.ts'
 
@@ -70,9 +71,32 @@ it('reads a prompt file whatever its line ends and blank lines, and names a miss
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-it('leaves the UI before-and-after evidence to the delivery requirements, which a team can change', () => {
-  const config = { ...defaultPrompts(), delivery: 'Only capture the finished screen.' }
-  for (const role of ['orchestrator', 'worker'] as const) expect(composePrompt(config, role)).not.toContain('Before and After visual evidence')
+it('reads an exact prompt file without collapsing paragraphs or trimming line ends', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'prompt-exact-'))
+  const name = (file: string) => relative(packagePath('prompts'), join(dir, file))
+  try {
+    writeFileSync(join(dir, 'exact.md'), 'One.  \r\n\r\nTwo.\t\r\n')
+    writeFileSync(join(dir, 'blank.md'), ' \n\t\n')
+    expect(promptExactFile(name('exact'))).toBe('One.  \n\nTwo.\t')
+    expect(() => promptExactFile(name('blank'))).toThrow(`Empty packaged file: ${join(dir, 'blank.md')}`)
+    expect(() => promptExactFile(name('absent'))).toThrow(`Missing packaged file: ${join(dir, 'absent.md')}`)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+it('keeps the revision-12 prompt text verbatim as the built-in defaults', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+  const defaults = defaultPrompts()
+  expect(sha(defaults.communication)).toBe('1cb14035f84d0b8f848e4e540cec123e4eca776b4d15f548fff3cff4db84b8e6')
+  expect(sha(defaults.scope)).toBe('abf1de15b0f113b464e35f9f42fc9f700c4d762552ef5ef923e568a0fd781257')
+  expect(sha(defaults.delivery)).toBe('4b35ed53008fc9747c320bf6530249b88ae881078e035f0d14861c42bba56848')
+  expect(sha(masterPrompt)).toBe('da992167d903d255a004b86ba496ca014b7cabbdadbe4ea0fa6a96e31289e20e')
+  expect(sha(workerPrompt)).toBe('71dd447c4bed115dcd6125a63230c54d8a52de5c0eb2a5aed4637446a42e8963')
+  expect(defaults.skills).toEqual({})
+})
+
+it('leaves local-only delivery to the delivery requirements, which a team can change', () => {
+  const config = { ...defaultPrompts(), delivery: 'Open a pull request for each ticket.' }
+  for (const role of ['orchestrator', 'worker'] as const) expect(composePrompt(config, role)).not.toContain('Deliver inside this machine only')
 })
 
 it.each(['orchestrator', 'worker'] as const)('ends the %s prompt with the fixed handoff rules and the execution environment, and the main Session\'s with its Policy', role => {

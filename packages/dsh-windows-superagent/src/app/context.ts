@@ -1,12 +1,12 @@
 /** Built-in prompt sections, role policies, and transcript projections for orchestrator and worker Sessions. */
-import { bundledSkills, promptFile } from './skill-files.ts'
+import { bundledSkills, promptExactFile, promptFile } from './skill-files.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 export { textPage } from './cards.ts'
 
 /** Built-in host-delivery and tool-usage rules shared by all Sessions; a team may override them (`builtInParts`). */
 export const sharedPrompt = promptFile('shared')
-export const masterPrompt = promptFile('orchestrator')
-export const workerPrompt = promptFile('worker')
+export const masterPrompt = promptExactFile('orchestrator')
+export const workerPrompt = promptExactFile('worker')
 /** Built-in policy sections referenced by role prompts; a team may override them. */
 export const guides: Readonly<Record<string, string>> = Object.fromEntries(['subscriptions', 'replies', 'dispatch', 'work']
   .map(name => [name, promptFile(name)]))
@@ -16,8 +16,10 @@ export const sourceSkills: Readonly<Record<string, string>> =
 export const cliNotes = promptFile('cli')
 /** Default text for the team-editable prompt sections (communication, ticket scope, and PR delivery). */
 export const teamDefaults = {
-  communication: promptFile('team/communication'), scope: promptFile('team/scope'), delivery: promptFile('team/delivery'),
+  communication: promptExactFile('team/communication'), scope: promptExactFile('team/scope'), delivery: promptExactFile('team/delivery'),
 }
+/** Frozen pre-revision-12 delivery text, used only when migrating configurations that predate team sections. */
+export const legacyDelivery = promptFile('team/delivery-legacy')
 
 export const mainAdmissionPolicy = promptFile('admission')
 

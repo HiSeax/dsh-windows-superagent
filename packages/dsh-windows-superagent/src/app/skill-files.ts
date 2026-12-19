@@ -30,4 +30,15 @@ export function promptFile(name: string): string {
   const paragraphs = packaged('prompts', `${name}.md`).text.trim().split(/\n(?:[ \t]*\n)+/)
   return paragraphs.map(paragraph => paragraph.split('\n').map(line => line.trim()).join(' ')).join('\n')
 }
+/**
+ * Loads a packaged prompt file verbatim, so paragraph breaks and line-end whitespace in a deployed prompt
+ * survive. The file carries the repository's usual final newline, which is removed here; a prompt that
+ * itself ends with a newline therefore has one extra blank line at the end of its source file.
+ */
+export function promptExactFile(name: string): string {
+  const { path, text } = packaged('prompts', `${name}.md`)
+  const body = text.endsWith('\n') ? text.slice(0, -1) : text
+  if (!body.trim()) throw new Error(`Empty packaged file: ${path}`)
+  return body
+}
 
