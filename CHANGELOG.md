@@ -3,6 +3,19 @@
 All notable changes to `dsh-windows-superagent` (formerly `dsh-superagent`) are recorded here.
 This is a research prototype; entries describe user-visible behaviour, not a stability promise.
 
+## 未发布 — 2026-12-19（0.3.0 之后）
+
+**成员不再接触 mnemon 记忆系统；看板成员区恢复左右分列并修好窄侧栏；工单区改成三列并排、每列前 5 条带翻页；主控报告唤醒与工具白名单修复。** 详细说明见 \docs/RELEASE-NOTES-20261219.md\。
+
+- **成员禁用 mnemon 工具 / Members lose mnemon tools** — 成员会话隐藏并拒绝全部 \mnemon_*\ 工具；mnemon idle review 对成员暂停（\gentTeams: pause\）；主控 idle review 上限 \maxPerSession: 200\。
+- **报告立即送达主控 / Ready reports steer the main Session** — ready 与 blocked-question 报告直接 steer 主控当前回合；progress 报告仍排队。
+- **主控工具白名单重算 / Main tool allow recomputed** — 晚加载的 MCP/记忆/web 等工具不再被白名单漏掉。
+- **有界退出 / Bounded shutdown** — teardown 4 秒总预算（宿主 5 秒强退），session flush 保留 800ms。
+- **成员区左右分列 / Member lanes** — N>7 时左右各半列，主控居中；窄侧栏也保持两列；跨列拖拽保持全局顺序。
+- **工单区三列并排 + 翻页 / Ticket columns and pagers** — 进行中 / 待人工 / 已结束，每列每页 5 条。
+- **实例级 board 端口 / Instance-scoped board endpoint** — 默认 OS 分配的 loopback 端口，读 per-instance endpoint 文件。
+- **回滚** — subagent 本地工具改动（1eca7e4）已由 0f102bf 撤销。
+
 ## 0.3.0 — 2026-12-08
 
 **这次更新把主控和成员的用法补齐了：工具可以自己选，成员交活后能立刻叫醒主控，界面在高内存时会提醒刷新，任务有了标准规划文件，团队也能在面板里直接管理。默认值没有偷偷扩大权限。**
