@@ -67,7 +67,7 @@ describe('board page auto-refresh', () => {
     expect(css).toContain('.temporary-workers')
     expect(css).toContain('.temp-card')
     expect(css).toMatch(/\.temp-card \{[^}]*border-radius/)
-    expect(source).toContain("querySelectorAll('.team-lead .temp-card')")
+    expect(source).toContain("querySelectorAll('.temporary-workers .temp-card')")
     expect(css).toContain('.team-edges .edge.edge-worker')
   })
   it('draws worker branches even when there are no regular members', () => {

@@ -295,10 +295,11 @@ function renderTeam() {
   const columns = memberColumns(members)
   const split = columns.split
   const leadHtml = lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
-    (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
+    (split || workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
+  const tempHtml = split && workers !== '' ? `<div class="temporary-workers">${workers}</div>` : ''
   const lane = (name, laneRows) => `<div class="team-members${name === 'members-left' ? ' team-members-left' : name === 'members-right' ? ' team-members-right' : ''}" data-lane="${name}">${laneRows.map(row => memberCard(row, false)).join('')}</div>`
   const membersHtml = split
-    ? lane('members-left', columns.left) + leadHtml + lane('members-right', columns.right)
+    ? lane('members-left', columns.left) + leadHtml + lane('members-right', columns.right) + tempHtml
     : leadHtml + lane('members', members)
   container.className = 'team-tree'
   container.dataset.layout = split ? 'split' : 'single'
@@ -439,7 +440,7 @@ function drawEdges() {
   const leadCard = tree.querySelector('.team-lead .card')
   const cards = Array.from(tree.querySelectorAll('.team-members .card'))
   // Temporary workers answer to the same lead, so they get their own branch below it.
-  const workers = Array.from(tree.querySelectorAll('.team-lead .temp-card'))
+  const workers = Array.from(tree.querySelectorAll('.temporary-workers .temp-card'))
   if (svg === null || leadCard === null || (cards.length === 0 && workers.length === 0)) {
     if (svg !== null) svg.innerHTML = ''
     return

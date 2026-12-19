@@ -292,6 +292,18 @@ async function main() {
     console.log('shape ' + JSON.stringify(shape))
     check(shape.workers.every(card => parseFloat(card.radius) > 0 && card.border === 'dashed'), 'each worker keeps a rounded card shell of its own')
     check(shape.member !== null && shape.workers.every(card => card.w <= shape.member.w + 0.5 && card.h < shape.member.h), 'the worker cards are no wider and visibly shorter than a member card')
+    const fonts = await evaluate(cdp, `(() => {
+      const css = element => { const style = getComputedStyle(element); return { size: style.fontSize, line: style.lineHeight, weight: style.fontWeight } }
+      const worker = document.querySelector('#team .temporary-workers .temp-card')
+      const member = document.querySelector('#team .team-members .card')
+      return { workerName: css(worker.querySelector('.temp-card-name')), workerTicket: css(worker.querySelector('.temp-card-ticket')),
+        memberName: css(member.querySelector('.member-name')), memberSub: css(member.querySelector('.member-line .sub')) }
+    })()`)
+    console.log('fonts ' + JSON.stringify(fonts))
+    check(fonts.workerName.size === fonts.memberName.size && fonts.workerName.line === fonts.memberName.line && fonts.workerName.weight === fonts.memberName.weight,
+      'worker name type matches the member name type')
+    check(fonts.workerTicket.size === fonts.memberSub.size && fonts.workerTicket.line === fonts.memberSub.line,
+      'worker ticket type matches the member sub type')
     const stack = await evaluate(cdp, `(() => {
       const lead = document.querySelector('#team .team-lead .card').getBoundingClientRect()
       const rows = Array.from(document.querySelectorAll('#team .temporary-workers .temp-card')).map(row => row.getBoundingClientRect())

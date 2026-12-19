@@ -118,6 +118,20 @@ describe('layout v2 CSS', () => {
     expect(css).toMatch(/#team\.team-tree\[data-layout="split"\]\[data-density="compact"\] \.team-members \{[\s\S]*?overflow-y: visible;/)
   })
 
+  it('centres the lead in the member row and keeps temporary workers below it', () => {
+    expect(css).toContain('grid-template-rows: auto auto;')
+    expect(css).toContain('#team.team-tree[data-layout="split"] .team-lead { grid-column: 2; grid-row: 1; align-self: center; justify-self: center; }')
+    expect(css).toContain('#team.team-tree[data-layout="split"] .temporary-workers {')
+    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \.temporary-workers \{[\s\S]*?grid-row: 2;/)
+  })
+
+  it('matches temporary-worker type to the member-card scale', () => {
+    expect(css).toContain('.temp-card-name { font-size: 14px; line-height: 18px; font-weight: 600;')
+    expect(css).toContain('.temp-card-ticket {')
+    expect(css).toMatch(/\.temp-card-ticket \{[^}]*font-size: 12px; line-height: 16px;/)
+    expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] .temp-card-name { font-size: 11px; line-height: 14px; }')
+  })
+
   it('keeps edges inside the lanes and vertical in the single column', () => {
     expect(source).toContain('function edgeCardVisible(card)')
     expect(source).toContain('const vertical = tree.dataset.layout === \'single\' && tree.dataset.density === \'compact\'')
