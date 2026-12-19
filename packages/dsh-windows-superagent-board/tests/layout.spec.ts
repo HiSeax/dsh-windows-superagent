@@ -81,6 +81,9 @@ describe('layout v2 member columns', () => {
     expect(source).toContain("leadHtml + lane('members', members)")
     expect(source).toContain("container.dataset.layout = split ? 'split' : 'single'")
     expect(source).toContain('container.dataset.density = layout')
+    // Temporary workers live inside the lead column in both layouts, so nothing hangs below the member row.
+    expect(source).toContain("(workers === '' ? '' : `<div class=\"temporary-workers\">${workers}</div>`) + '</div>'")
+    expect(source).not.toContain('tempHtml')
   })
 })
 
@@ -143,11 +146,20 @@ describe('layout v2 CSS', () => {
     expect(css).toContain('stroke-linejoin: round;')
   })
 
-  it('centres the lead in the member row and keeps temporary workers below it', () => {
-    expect(css).toContain('grid-template-rows: auto auto;')
-    expect(css).toContain('#team.team-tree[data-layout="split"] .team-lead { grid-column: 2; grid-row: 1; align-self: center; justify-self: center; }')
-    expect(css).toContain('#team.team-tree[data-layout="split"] .temporary-workers {')
-    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \.temporary-workers \{[\s\S]*?grid-row: 2;/)
+  it('hugs temporary workers under the lead inside the member-card band', () => {
+    expect(css).toContain('grid-template-rows: auto;')
+    expect(css).not.toContain('grid-template-rows: auto auto;')
+    // The lead column fills the member row, centres lead + workers as one stack, and sizes itself from the
+    // lanes (size containment), so a long worker list can never push the row taller than the member cards.
+    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \.team-lead \{[^}]*grid-column: 2;[^}]*grid-row: 1;[^}]*align-self: stretch;[^}]*justify-content: center;[^}]*contain: size;[^}]*\}/)
+    expect(css).toContain('#team.team-tree[data-layout="split"] .team-lead .card {\n  width: 100%;\n  min-height: 96px;\n  flex: none;\n}')
+    const workers = /#team\.team-tree\[data-layout="split"\] \.temporary-workers \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(workers).toContain('margin-top: 10px;')
+    expect(workers).toContain('flex: 0 1 auto;')
+    expect(workers).toContain('min-height: 0;')
+    expect(workers).toContain('overflow-y: auto;')
+    expect(workers).not.toContain('grid-row: 2;')
+    expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] .temporary-workers {\n  width: 100%;\n  gap: 8px;\n  margin-top: 8px;\n}')
   })
 
   it('matches temporary-worker type to the member-card scale', () => {
@@ -159,9 +171,12 @@ describe('layout v2 CSS', () => {
 
   it('keeps edges inside the lanes and vertical in the single column', () => {
     expect(source).toContain('function edgeCardVisible(card)')
+    expect(source).toContain("card.closest('.team-members, .temporary-workers')")
+    expect(source).toContain("querySelectorAll('.temporary-workers .temp-card')).filter(edgeCardVisible)")
     expect(source).toContain('const vertical = tree.dataset.layout === \'single\' && tree.dataset.density === \'compact\'')
     expect(source).toContain("document.addEventListener('scroll', event => {")
     expect(source).toContain("target.classList.contains('team-members')")
+    expect(source).toContain("target.classList.contains('temporary-workers')")
   })
 
   it('supports cross-column member dragging while saving one logical order', () => {

@@ -295,11 +295,10 @@ function renderTeam() {
   const columns = memberColumns(members)
   const split = columns.split
   const leadHtml = lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
-    (split || workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
-  const tempHtml = split && workers !== '' ? `<div class="temporary-workers">${workers}</div>` : ''
+    (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
   const lane = (name, laneRows) => `<div class="team-members${name === 'members-left' ? ' team-members-left' : name === 'members-right' ? ' team-members-right' : ''}" data-lane="${name}">${laneRows.map(row => memberCard(row, false)).join('')}</div>`
   const membersHtml = split
-    ? lane('members-left', columns.left) + leadHtml + lane('members-right', columns.right) + tempHtml
+    ? lane('members-left', columns.left) + leadHtml + lane('members-right', columns.right)
     : leadHtml + lane('members', members)
   container.className = 'team-tree'
   container.dataset.layout = split ? 'split' : 'single'
@@ -423,7 +422,7 @@ function startEdgeSignals(svg, index) {
 
 /** A card scrolled out of its lane has no visible edge target: skip it so no line leaks past the lane clip. */
 function edgeCardVisible(card) {
-  const lane = card.closest('.team-members')
+  const lane = card.closest('.team-members, .temporary-workers')
   if (lane === null) return true
   const laneRect = lane.getBoundingClientRect()
   const cardRect = card.getBoundingClientRect()
@@ -479,8 +478,9 @@ function drawEdges() {
   const svg = tree.querySelector('.team-edges')
   const leadCard = tree.querySelector('.team-lead .card')
   const cards = Array.from(tree.querySelectorAll('.team-members .card'))
-  // Temporary workers answer to the same lead, so they get their own branch below it.
-  const workers = Array.from(tree.querySelectorAll('.temporary-workers .temp-card'))
+  // Temporary workers answer to the same lead, so they get their own branch below it. A scrolled-out
+  // worker card (a long list that had to shrink inside the member band) gets no edge or dot.
+  const workers = Array.from(tree.querySelectorAll('.temporary-workers .temp-card')).filter(edgeCardVisible)
   if (svg === null || leadCard === null || (cards.length === 0 && workers.length === 0)) {
     if (svg !== null) svg.innerHTML = ''
     return
@@ -569,10 +569,10 @@ function drawEdges() {
 
 window.addEventListener('resize', () => { renderTeam(); requestAnimationFrame(drawEdges) })
 
-/** A scrolled member lane moves its cards; redraw so edges follow the visible rows instead of stale positions. */
+/** A scrolled member lane or temporary-worker stack moves its cards; redraw so edges follow the visible rows. */
 document.addEventListener('scroll', event => {
   const target = event.target
-  if (!(target instanceof Element) || !target.classList.contains('team-members')) return
+  if (!(target instanceof Element) || !(target.classList.contains('team-members') || target.classList.contains('temporary-workers'))) return
   if (edgeScrollFrame !== 0) return
   edgeScrollFrame = requestAnimationFrame(() => { edgeScrollFrame = 0; drawEdges() })
 }, true)
