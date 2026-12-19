@@ -132,7 +132,7 @@ npm run build
 - A pointer press lifts a card only after it travels past a 5 px threshold; a shorter press stays a click
   (a finished drag swallows the click underneath). While lifted, the card rides above the page as a fixed block
   and a dashed placeholder holds its slot.
-- Dragging reorders **inside one lane only**: the members column, or one ticket bucket (进行中/待处理/已结束).
+- Dragging reorders **inside one lane only**: the members column, or one ticket bucket (进行中/待人工/已结束).
   Dropping onto another lane is deliberately not implemented — a ticket's bucket is its state, so a cross-lane
   drag would change ticket state, not just order; that stays a second step with its own semantics.
 - The order persists in the browser (`localStorage` key `board.order.v1`, one id list per lane) and both renderers
@@ -143,6 +143,22 @@ npm run build
 - Keyboard: `Tab` still focuses cards, `ArrowUp`/`ArrowDown` walk a lane, and `Alt+ArrowUp`/`Alt+ArrowDown` move
   the focused card and save the order. Temporary workers keep their A..N start order — their letters come from
   assignment start order, so they are not reorderable.
+
+## Ticket columns and paging
+
+- The ticket area is a fixed **three-column** grid, side by side at every width: **进行中** (`new`, `evaluating`,
+  `executing`), **待人工** (`review`, `blocked`, `failed` — every person-stage action), **已结束** (`done`, `stopped`;
+  an unknown state falls back here so no ticket disappears).
+- Each column shows at most **five** rows per page, with its own pager (`上一页` / `第 X / Y 页` / `下一页`) under
+  the rows; the header badge keeps the bucket total. Paging one column never moves another, and the current page
+  survives the 3 s board poll (a shrinking bucket clamps its page instead of showing an empty page).
+- The selected ticket and the pager pages are part of the ticket area's redraw signature, so clicking a row marks it
+  and opens the detail panel, and clicking the pager redraws only the ticket columns.
+- Drag and keyboard reorder still work inside a column page: the reordered visible page is spliced into the full
+  bucket order saved in `board.order.v1`, so reordering page 2 never lifts those rows onto page 1. The pager sits
+  above the drop placeholder and never joins a drag.
+- Narrow sidebars and phones keep the three columns side by side and shrink card padding, type and pager controls
+  instead of stacking or scrolling horizontally.
 
 ## Actions
 

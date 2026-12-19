@@ -1,11 +1,16 @@
 /** The iframe body: renders the board server's roster rows and tickets, and runs ticket actions. */
 
+// States map to the three columns; a ticket waiting on a person (review/blocked/failed) is 待人工, an ended ticket is 已结束.
 const GROUPS = [
   { key: 'active', label: '进行中', states: ['new', 'evaluating', 'executing'] },
-  { key: 'manual', label: '待人工', states: ['review', 'blocked'] },
-  { key: 'ended', label: '已结束', states: ['done', 'failed', 'stopped'] },
+  { key: 'manual', label: '待人工', states: ['review', 'blocked', 'failed'] },
+  { key: 'ended', label: '已结束', states: ['done', 'stopped'] },
 ]
 const bucketOf = state => GROUPS.find(group => group.states.includes(state))?.key ?? 'ended'
+/** Rows shown per ticket column page; older tickets are reached with each column's own pager. */
+const TICKET_PAGE_SIZE = 5
+/** 1-based page of each ticket column; kept across the board poll and clamped when a bucket shrinks. */
+const ticketPages = { active: 1, manual: 1, ended: 1 }
 const AVATAR_TONES = ['blue', 'violet', 'teal', 'orange', 'rose', 'sky']
 const toneOf = id => AVATAR_TONES[Array.from(String(id)).reduce((sum, ch) => sum + ch.codePointAt(0), 0) % AVATAR_TONES.length]
 const initialOf = name => Array.from(String(name ?? '?').trim())[0] ?? '?'
@@ -580,6 +585,18 @@ function saveLaneOrder(lane) {
     const right = document.querySelector('#team [data-lane="members-right"]')
     const ids = [...(left instanceof HTMLElement ? laneIds(left) : []), ...(right instanceof HTMLElement ? laneIds(right) : [])]
     saveOrder('members', ids)
+  } else if (name.startsWith('bucket:')) {
+    // Only one page of a bucket is in the DOM: splice the reordered page into the full lane order so
+    // dragging on page 2 never lifts those rows onto page 1.
+    const key = name.slice('bucket:'.length)
+    const group = GROUPS.find(item => item.key === key)
+    const tickets = board?.tickets ?? []
+    const rows = group === undefined ? [] : orderedByLane(name, tickets.filter(ticket => group.states.includes(ticket.state)), ticket => ticket.id)
+    const ids = rows.map(ticket => ticket.id)
+    const visible = laneIds(lane)
+    const { start } = ticketPageState(ticketPages[key], rows.length)
+    ids.splice(start, visible.length, ...visible)
+    saveOrder(name, ids)
   } else {
     saveOrder(name, laneIds(lane))
   }
@@ -692,8 +709,12 @@ function movePlaceholder(event) {
     const rect = card.getBoundingClientRect()
     return event.clientY < rect.top + rect.height / 2
   })
-  if (next === undefined) lane.appendChild(placeholder)
-  else lane.insertBefore(placeholder, next)
+  if (next === undefined) {
+    // A ticket column carries its pager as the last child; dropping below the rows must stay above it.
+    const pager = lane.querySelector('.ticket-pager')
+    if (pager === null) lane.appendChild(placeholder)
+    else lane.insertBefore(placeholder, pager)
+  } else lane.insertBefore(placeholder, next)
 }
 
 function endDrag(commit) {
@@ -808,6 +829,24 @@ function ticketRow(ticket, bucket) {
   </div>`
 }
 
+/** Clamps a 1-based column page to the bucket's pages and returns its slice bounds. */
+function ticketPageState(page, total, size = TICKET_PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(total / size))
+  const current = Math.min(Math.max(1, Math.floor(Number(page)) || 1), pages)
+  return { page: current, pages, start: (current - 1) * size }
+}
+
+/** Previous/next pager under one ticket column; disabled at the first and last page. */
+function ticketPager(group, state, total) {
+  const label = escapeHtml(group.label)
+  const key = escapeHtml(group.key)
+  return `<div class="ticket-pager" data-pager="${key}" role="group" aria-label="${label}翻页">
+    <button type="button" class="pager-btn" data-ticket-page="${key}" data-page-delta="-1" aria-label="${label} 上一页"${state.page <= 1 ? ' disabled' : ''}>上一页</button>
+    <span class="pager-status" title="共 ${total} 条，每页 ${TICKET_PAGE_SIZE} 条">第 ${state.page} / ${state.pages} 页</span>
+    <button type="button" class="pager-btn" data-ticket-page="${key}" data-page-delta="1" aria-label="${label} 下一页"${state.page >= state.pages ? ' disabled' : ''}>下一页</button>
+  </div>`
+}
+
 function renderTickets() {
   const container = document.querySelector('#tickets')
   if (board === null) {
@@ -820,8 +859,15 @@ function renderTickets() {
     return
   }
   const tickets = board.tickets ?? []
-  // The board feed is polled; only a real ticket change replaces the DOM, so scroll and focus survive.
-  const signature = JSON.stringify({ sourceDown, tickets: tickets.map(ticket => [ticket.id, ticket.title, ticket.state,
+  // Clamp every column's page before the signature check so a shrinking bucket and a pager click both redraw.
+  const columns = GROUPS.map(group => {
+    const rows = orderedByLane('bucket:' + group.key, tickets.filter(ticket => group.states.includes(ticket.state)), ticket => ticket.id)
+    const state = ticketPageState(ticketPages[group.key], rows.length)
+    ticketPages[group.key] = state.page
+    return { group, rows, state }
+  })
+  // The board feed is polled; only a real ticket, selection or page change replaces the DOM, so scroll and focus survive.
+  const signature = JSON.stringify({ sourceDown, selectedId, pages: ticketPages, tickets: tickets.map(ticket => [ticket.id, ticket.title, ticket.state,
     ticket.ownerMemberId, ticket.ownerKind, ticket.ownerLabel, ticket.origin, ticket.updatedAt, ticket.summary]) })
   if (container.dataset.signature === signature && container.children.length > 0) return
   container.dataset.signature = signature
@@ -829,9 +875,9 @@ function renderTickets() {
     container.innerHTML = emptyState('暂无工单', '当前没有待展示的工单。')
     return
   }
-  container.innerHTML = GROUPS.map(group => {
-    const rows = orderedByLane('bucket:' + group.key, tickets.filter(ticket => group.states.includes(ticket.state)), ticket => ticket.id)
-    return `<section class="group" data-bucket="${group.key}" data-lane="bucket:${group.key}"><h3>${group.label} <span>${rows.length}</span></h3>${rows.map(ticket => ticketRow(ticket, group.key)).join('') || '<div class="empty">—</div>'}</section>`
+  container.innerHTML = columns.map(({ group, rows, state }) => {
+    const visible = rows.slice(state.start, state.start + TICKET_PAGE_SIZE)
+    return `<section class="group" data-bucket="${group.key}" data-lane="bucket:${group.key}"><h3>${group.label} <span>${rows.length}</span></h3>${visible.map(ticket => ticketRow(ticket, group.key)).join('') || '<div class="empty">—</div>'}${ticketPager(group, state, rows.length)}</section>`
   }).join('')
 }
 
@@ -839,7 +885,7 @@ function renderDetail() {
   const container = document.querySelector('#detail')
   const ticket = selectedId === null ? undefined : (board?.tickets ?? []).find(item => item.id === selectedId)
   const actionChanges = ticket === undefined ? [] : [...actionState.entries()].filter(([key]) => key.endsWith(`:${ticket.id}`))
-  const signature = JSON.stringify({ ticket: ticket ?? null, actions: actionChanges })
+  const signature = JSON.stringify({ ticket: ticket ?? null, actions: actionChanges, resultOpen })
   if (container.dataset.signature === signature) return
   container.dataset.signature = signature
   if (ticket === undefined) {
@@ -1250,6 +1296,24 @@ document.addEventListener('click', event => {
     resultOpen = true
     renderDetail()
     requestAnimationFrame(() => document.querySelector('#detail')?.scrollIntoView({ block: 'nearest' }))
+    return
+  }
+  const pager = element?.closest('[data-ticket-page]')
+  if (pager instanceof HTMLElement && !pager.hasAttribute('disabled')) {
+    event.stopPropagation()
+    const key = pager.dataset.ticketPage ?? ''
+    const delta = Number(pager.dataset.pageDelta ?? '0')
+    if (Object.hasOwn(ticketPages, key) && Number.isFinite(delta) && delta !== 0) {
+      ticketPages[key] = (ticketPages[key] ?? 1) + delta
+      renderTickets()
+      // The redraw replaces the buttons; keep keyboard focus on the pager, falling back to the other direction at an edge.
+      const selector = `[data-ticket-page="${key}"]`
+      const same = document.querySelector(`${selector}[data-page-delta="${delta}"]`)
+      const opposite = document.querySelector(`${selector}[data-page-delta="${-delta}"]`)
+      const keep = same instanceof HTMLElement && !same.hasAttribute('disabled') ? same
+        : opposite instanceof HTMLElement && !opposite.hasAttribute('disabled') ? opposite : null
+      keep?.focus()
+    }
     return
   }
   const row = element?.closest('[data-ticket-id]')

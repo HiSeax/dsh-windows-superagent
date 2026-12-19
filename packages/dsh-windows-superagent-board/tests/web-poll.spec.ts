@@ -19,7 +19,7 @@ describe('board page auto-refresh', () => {
   })
   it('replaces ticket rows and the detail only when their data changed', () => {
     expect(source).toContain('container.dataset.signature === signature')
-    expect(source).toContain('const signature = JSON.stringify({ ticket: ticket ?? null, actions: actionChanges })')
+    expect(source).toContain('const signature = JSON.stringify({ ticket: ticket ?? null, actions: actionChanges, resultOpen })')
   })
   it('does not render or fetch the removed workflow block', () => {
     expect(page).not.toContain('工作流')

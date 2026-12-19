@@ -66,7 +66,9 @@ sessions while none of their rows render and teammate/user rows still do.
 - [ ] With self-created tickets running: the lead card is followed by **临时工A/B/C…** rows, each showing only
       its letter and the current ticket title; the letters follow start order, a finished worker's row
       disappears and the remaining letters converge, and with no running worker the block is absent.
-- [ ] Tickets are grouped by state; clicking a row opens the detail panel.
+- [ ] Tickets show as three fixed side-by-side columns (进行中 / 待人工 / 已结束), each showing five rows per page
+      with its own `上一页` / `第 X / Y 页` / `下一页` pager; paging one column leaves the others unchanged, and the
+      page survives the 3 s poll. Clicking a row opens the detail panel.
 - [ ] On a working member card, **停止** first shows **确认执行？**; the second click disables with a spinner
       and then shows **已停止** inline (no system dialog).
 - [ ] On a completed ticket, **重试** shows the server message **工单已结束** inline (the 409 body).

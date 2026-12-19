@@ -1006,3 +1006,86 @@ section { margin-bottom: 24px; }
 @media (max-width: 430px) {
   #team.team-tree[data-layout="single"][data-density="compact"] .card { min-height: 88px; }
 }
+
+/* ---------- Ticket columns: fixed three side-by-side columns, five rows per page with a pager ---------- */
+.ticket-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+  overflow: visible;
+  padding-bottom: 0;
+}
+.ticket-groups > .group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.ticket-groups > .group > h3 { margin: 0; }
+.ticket-groups > .group > .ticket-row { flex: none; margin-bottom: 0; }
+.ticket-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+.pager-btn {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pager-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pager-btn:disabled { opacity: .45; cursor: default; }
+.pager-btn:focus-visible { outline: 2px solid #9fc7ef; outline-offset: 1px; }
+.pager-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* Narrow sidebar and phone widths keep the three columns side by side; cards shrink instead of stacking. */
+@media (max-width: 899px) {
+  .ticket-groups { gap: 10px; }
+  .ticket-row { padding: 10px; gap: 6px; }
+  .ticket-row .title { font-size: 13px; line-height: 1.3; }
+  .ticket-meta { font-size: 11px; }
+}
+@media (max-width: 640px) {
+  .ticket-groups { gap: 8px; }
+  .ticket-groups > .group { gap: 6px; }
+  .ticket-groups > .group > h3 { padding: 6px 8px; font-size: 12px; }
+  .ticket-row { padding: 8px; gap: 5px; }
+  .ticket-row .title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+  .ticket-meta { flex-wrap: wrap; gap: 2px 6px; font-size: 10px; }
+  .ticket-status .state-chip { padding: 1px 5px; font-size: 10px; line-height: 14px; }
+  .ticket-pager { flex-wrap: wrap; gap: 4px; }
+  .pager-btn { flex: 1 1 0; padding: 3px 4px; font-size: 10px; text-align: center; }
+  .pager-status { order: 3; flex: 1 1 100%; }
+}
