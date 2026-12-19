@@ -11,9 +11,9 @@ A team can edit three team sections, add skills, and override every built-in sys
 | Communication | Clarifying ambiguous requests before acting, when and how to message people, PR and IM wording, and the deployment's `/report` page for complex WeChat reports |
 | Ticket scope | When a Ticket goes on and when it stops with a draft |
 | Delivery requirements | Local-only delivery by default: commit in the ticket directory, the commit identity, what the report must state, and no push or pull request |
-| Team skills | Knowledge the agents load when they need it, such as an `identities` skill that says which Feishu user is which GitHub account |
+| Team skills | Knowledge the agents load when they need it, such as an `identities` skill that maps a person to their GitHub account |
 
-The built-in text covers the roles, tool usage, host mechanics, authorization rules, and the GitHub and Feishu skills. It refers to the team sections by their headings instead of repeating them.
+The built-in text covers the roles, tool usage, host mechanics, authorization rules, and the built-in Source skills. It refers to the team sections by their headings instead of repeating them. The built-in role prompts, CLI notes and legacy delivery text contain no Feishu-specific instructions; the Feishu skill registers only when a Feishu bot is configured.
 
 ### Built-in parts and templates
 

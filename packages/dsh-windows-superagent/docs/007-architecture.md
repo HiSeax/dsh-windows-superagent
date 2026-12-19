@@ -282,7 +282,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 - Runtime sends `pullEndNotices` for merged or closed Tickets.
 - Executor tools bind reported pull requests with `readPull` and `claimPull`, using the GitHub context exposed by Runtime.
 - MasterAssessor reads repository files with `readRepositoryPath`.
-- Sessions and Prompts register built-in skills only for GitHub and Feishu. Migration converts their schema-10 records.
+- Sessions and Prompts register the built-in GitHub and grill skills, the Weixin skill while its Source is enabled, and the Feishu skill only when a Feishu bot is configured. Migration converts their schema-10 records.
 - Setup probes only GitHub and Feishu account fields (`SETUP_FIELDS`). Only those Sources receive account setup problems through `SourceContext.problem`; any other Source's settings block runs no account check.
 - `src/app/local-sessions.ts` serves `SourceHost.dshSessions` to the local Session Source: `AgentDelivery` for idempotent replies, `sessionController.page` for bounded history and `sessionPersistence.stat` for existence. It is the only app-side path by which a Source touches a DSH Session.
 - The Weixin Source calls iLink over HTTPS itself (`src/sources/weixin-api.ts`) and renders its login QR with the packaged `qrcode-generator`; no generic module learns about WeChat.

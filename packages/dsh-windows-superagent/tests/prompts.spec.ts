@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
-import { Prompts, builtInBase, composePrompt, defaultPrompts, policySection, promptParts, summarizeChange, type PromptConfig } from '../src/app/prompts.ts'
+import { Prompts, builtInBase, composePrompt, composeSkill, defaultPrompts, policySection, promptParts, summarizeChange, type PromptConfig } from '../src/app/prompts.ts'
 import { USER_ERRORS, UserError } from '../src/core/index.ts'
 import { KV } from '../src/kv.ts'
 import { SettingsSchema, policyVersion } from '../src/policy.ts'
-import { guides, handoffPolicy, mainAdmissionPolicy, masterPrompt, sharedPrompt, workerPrompt } from '../src/app/context.ts'
+import { guides, handoffPolicy, legacyDelivery, mainAdmissionPolicy, masterPrompt, sharedPrompt, workerPrompt } from '../src/app/context.ts'
 import { promptExactFile, promptFile } from '../src/app/skill-files.ts'
 import { packagePath } from '../src/infra/paths.ts'
 import type { Variable } from '../src/app/execution-environment.ts'
@@ -83,15 +83,22 @@ it('reads an exact prompt file without collapsing paragraphs or trimming line en
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-it('keeps the revision-12 prompt text verbatim as the built-in defaults', () => {
+it('keeps the revision-12 prompt text as the built-in defaults, with Feishu removed from the worker role', () => {
   const sha = (text: string) => createHash('sha256').update(text).digest('hex')
   const defaults = defaultPrompts()
   expect(sha(defaults.communication)).toBe('1cb14035f84d0b8f848e4e540cec123e4eca776b4d15f548fff3cff4db84b8e6')
   expect(sha(defaults.scope)).toBe('abf1de15b0f113b464e35f9f42fc9f700c4d762552ef5ef923e568a0fd781257')
   expect(sha(defaults.delivery)).toBe('4b35ed53008fc9747c320bf6530249b88ae881078e035f0d14861c42bba56848')
   expect(sha(masterPrompt)).toBe('da992167d903d255a004b86ba496ca014b7cabbdadbe4ea0fa6a96e31289e20e')
-  expect(sha(workerPrompt)).toBe('71dd447c4bed115dcd6125a63230c54d8a52de5c0eb2a5aed4637446a42e8963')
+  expect(sha(workerPrompt)).toBe('811007695544abb562903656af2db93c6cc636bdf2ca1a2b34ee2a5225dc961b')
+  expect(workerPrompt).not.toMatch(/feishu|飞书/i)
   expect(defaults.skills).toEqual({})
+})
+
+it('ships no Feishu text in the composed role prompts, built-in skills or legacy delivery', () => {
+  const texts = [composePrompt(defaultPrompts(), 'orchestrator'), composePrompt(defaultPrompts(), 'worker'),
+    composeSkill(defaultPrompts(), 'github'), composeSkill(defaultPrompts(), 'weixin'), legacyDelivery]
+  for (const text of texts) expect(text).not.toMatch(/feishu|飞书|lark/i)
 })
 
 it('leaves local-only delivery to the delivery requirements, which a team can change', () => {
