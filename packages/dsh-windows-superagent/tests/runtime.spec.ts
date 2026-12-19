@@ -34,6 +34,7 @@ import { overview } from '../src/app/views/overview.ts'
 import { preview, readable } from '../src/app/views/text.ts'
 import { decisionList, search, threadDetail, threadList } from '../src/app/views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from '../src/app/views/tickets.ts'
+import { MNEMON_TOOLS } from '../src/app/tool-policy.ts'
 
 let runtime: Runtime
 const viewsOf = (value: Runtime) => ({ store: value.store, sources: value.sources, links: value.links() })
@@ -46,6 +47,7 @@ type Section = { name: string; text: (context: { signal?: AbortSignal }) => stri
 let sections: Map<string, Section>
 type Guard = (execution?: { name: string; arguments: unknown }) => string | undefined
 let guards: Map<string, Guard>
+let allGuards: Map<string, Guard[]>
 let restricts: Map<string, unknown[]>
 type HttpHandler = (req: unknown, res: unknown) => Promise<void>
 let http: HttpHandler
@@ -159,6 +161,7 @@ beforeEach(async () => {
   tools = new Map()
   sections = new Map()
   guards = new Map()
+  allGuards = new Map()
   restricts = new Map()
   deliveries = vi.fn()
   controller = {
@@ -167,7 +170,8 @@ beforeEach(async () => {
       const agentCtx = new Context()
       const preset = {}
       const inherited = ['bash', 'read', 'read_image', 'skill', 'job_output', 'job_list', 'job_kill', 'grep', 'web_search',
-        'ask_user_question', 'plugin_manager', 'schedule_create', 'create_goal', 'session_create', 'session_send_message', 'feishu_doc_edit']
+        'ask_user_question', 'plugin_manager', 'schedule_create', 'create_goal', 'session_create', 'session_send_message', 'feishu_doc_edit',
+        ...MNEMON_TOOLS]
       const sessionTools = new Map<string, RegisteredTool>()
       tools.set(sessionId, sessionTools)
       agentCtx.reflect.provide('tools', { register: (tool: RegisteredTool) => { sessionTools.set(tool.name,
@@ -187,7 +191,7 @@ beforeEach(async () => {
           const names = scope === preset ? [...inherited] : own ? [...inherited, ...sessionTools.keys()] : []
           return names.map(name => ({ name, description: `${name} tool` }))
         },
-        guard: vi.fn((check: Guard) => { guards.set(sessionId, check); return () => {} }) })
+        guard: vi.fn((check: Guard) => { guards.set(sessionId, check); allGuards.set(sessionId, [...allGuards.get(sessionId) ?? [], check]); return () => {} }) })
       agentCtx.reflect.provide('skills', { register: () => () => {} })
       agentCtx.reflect.provide('systemPrompt', { section: (spec: Section) => { sections.set(sessionId, spec); return () => {} } })
       const inbox = { nextTurn: [] as UserMessage[], nextStep: [] as UserMessage[],
@@ -1569,7 +1573,7 @@ it('refuses an ended ticket\'s worker its tools, and restricts the main Session 
   expect(restricts.get(runtime.masterId)).toEqual([{ allow: ['skill', 'bash', 'read', 'read_image', 'job_output', 'job_list', 'job_kill', 'ask_user_question'] }])
   // A worker keeps only the profile's work tools: none that ask a person, change the profile, schedule or start work outside
   // the worker slots, reach other Sessions or edit documents, whenever they were registered.
-  expect(restricts.get(sessionId)).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  expect(restricts.get(sessionId)).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'], deny: [...MNEMON_TOOLS] }])
 })
 
 it('applies a teammate tool policy as a deny mask, keeps the report tool, and restores the preset default', async () => {
@@ -1598,13 +1602,42 @@ it('applies a teammate tool policy as a deny mask, keeps the report tool, and re
   expect((await api('PUT', `team/${teammate!.id}/tools`, { allow: [] })).status).toBe(400)
 })
 
-it('rejects mnemon tools on a member Session but leaves ordinary tools alone', async () => {
+it('hides and rejects mnemon tools on member Sessions while the main Session keeps its memory tools', async () => {
   await runtime.team.add({ name: 'Memory Denied', role: 'Member' })
   const [teammate] = await runtime.team.list()
+  expect(restricts.get(teammate!.sessionId)?.[0]).toEqual({ deny: [...MNEMON_TOOLS] })
   const guard = guards.get(teammate!.sessionId)!
   expect(guard({ name: 'mnemon_runtime_memory' } as never)).toMatch(/Mnemon memory is disabled/)
   expect(guard({ name: 'mnemon_recall' } as never)).toMatch(/Mnemon memory is disabled/)
+  expect(guard({ name: 'mnemon_document_search' } as never)).toMatch(/Mnemon memory is disabled/)
   expect(guard({ name: 'read' } as never)).toBeUndefined()
+  // A worker hides them through its combined role mask and rejects them through its guard as well.
+  const { sessionId } = await acceptedTicket()
+  expect(restricts.get(sessionId)?.[0]).toMatchObject({ deny: [...MNEMON_TOOLS] })
+  expect(allGuards.get(sessionId)!.some(check => /Mnemon memory is disabled/.test(check({ name: 'mnemon_runtime_memory', arguments: {} } as never) ?? ''))).toBe(true)
+  // The main Session keeps every mnemon tool and has no memory guard.
+  expect(restricts.get(runtime.masterId)?.[0]).toEqual({ allow: ['skill', 'bash', 'read', 'read_image', 'job_output', 'job_list', 'job_kill', 'ask_user_question'] })
+  expect(allGuards.get(runtime.masterId)!.every(check => check({ name: 'mnemon_runtime_memory', arguments: {} } as never) === undefined || !/Mnemon memory is disabled/.test(check({ name: 'mnemon_runtime_memory', arguments: {} } as never)!))).toBe(true)
+})
+
+it('hides and rejects mnemon tools on a teammate subagent but leaves the main Session\'s memory review child alone', async () => {
+  await runtime.team.add({ name: 'Memory Denied', role: 'Member' })
+  const [teammate] = await runtime.team.list()
+  const { sessionId } = await acceptedTicket()
+  const create = controller.create as (options: { sessionId: string }) => Promise<void>
+  const created = (runtime as unknown as { ctx: Context }).ctx
+  for (const [id, parent] of [['worker-child', sessionId], ['teammate-child', teammate!.sessionId], ['review-child', runtime.masterId]] as const) {
+    await create({ sessionId: id })
+    const agent = agents.get(id)! as unknown as { session: { header: { parentSession?: string } } }
+    agent.session.header = { parentSession: parent }
+    await created.parallel('agent/created', { agent } as never)
+  }
+  // A teammate subagent inherits the member rule: hidden through restrict and refused through its guard.
+  expect(restricts.get('teammate-child')).toEqual([{ deny: [...MNEMON_TOOLS] }])
+  expect(allGuards.get('teammate-child')!.some(check => /Mnemon memory is disabled/.test(check({ name: 'mnemon_remember', arguments: {} } as never) ?? ''))).toBe(true)
+  // The main Session's subagent (mnemon's own review child) is untouched so the main Session's memory review still works.
+  expect(restricts.get('review-child')).toBeUndefined()
+  expect(allGuards.get('review-child')).toBeUndefined()
 })
 
 it('gives an explicit ticket\'s worker a prompt without the limits of an inferred Mandate', async () => {
@@ -1764,7 +1797,7 @@ it('gives a subagent of a worker only the worker\'s work tools, and none once th
   const child = agents.get('child-1')! as unknown as { session: { header: { parentSession?: string } } }
   child.session.header = { parentSession: sessionId }
   await (runtime as unknown as { ctx: Context }).ctx.parallel('agent/created', { agent: child } as never)
-  expect(restricts.get('child-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  expect(restricts.get('child-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'], deny: [...MNEMON_TOOLS] }])
   expect(guards.get('child-1')!()).toBeUndefined()
   runtime.engine.stopTicket(ticket.id)
   expect(guards.get('child-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
@@ -1786,7 +1819,7 @@ it('gives a subagent of a worker\'s subagent the same work tools and guard', asy
     agent.session.header = { parentSession: parent }
     await created.parallel('agent/created', { agent } as never)
   }
-  expect(restricts.get('grandchild-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  expect(restricts.get('grandchild-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'], deny: [...MNEMON_TOOLS] }])
   runtime.engine.stopTicket(ticket.id)
   expect(guards.get('grandchild-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
 })

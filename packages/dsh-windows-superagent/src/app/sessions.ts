@@ -18,7 +18,7 @@ import { RetryHealth, type RetryHealthEvent } from './retry-health.ts'
 import { initializeRoleModel } from './role-models.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
-import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, resolveToolAllow, SHELL_TOOL, type ToolRole } from './tool-policy.ts'
+import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, MNEMON_TOOLS, resolveToolAllow, SHELL_TOOL, type ToolRole } from './tool-policy.ts'
 import type { Store } from './store.ts'
 import type { TeamReports, TeammateBrief } from './team.ts'
 import { KV } from '../kv.ts'
@@ -29,6 +29,16 @@ const MEMBER_MEMORY_DENIED = 'Mnemon memory is disabled for member Sessions; onl
 const isMnemonTool = (name: string | undefined): boolean => typeof name === 'string' && name.startsWith('mnemon_')
 const denyMemberMemory = (execution: { name?: string }): string | undefined =>
   isMnemonTool(execution.name) ? MEMBER_MEMORY_DENIED : undefined
+/** Registered mnemon tools the agent inherits; `restrict` refuses a name no plugin has registered yet. */
+function inheritedMemoryTools(agent: Agent): string[] {
+  const parent = scopeParentOf(agent)
+  return MNEMON_TOOLS.filter(name => agent.ctx.tools.get(name, parent) !== undefined)
+}
+/** Hide every registered mnemon tool from a member Session; the guard also refuses any registered later. */
+function denyMemberMemoryTools(agent: Agent): (() => void)[] {
+  const deny = inheritedMemoryTools(agent)
+  return [...(deny.length > 0 ? [agent.ctx.tools.restrict({ deny })] : []), agent.ctx.tools.guard(denyMemberMemory)]
+}
 
 /** Host dependencies used by `Sessions`. */
 export interface SessionsHost {
@@ -448,7 +458,7 @@ export class Sessions {
   private decorateTeammate(agent: Agent, brief: TeammateBrief): void {
     const binding: SessionBinding = { disposers: [], teammate: true }
     this.bindings.set(agent, binding)
-    binding.disposers.push(agent.ctx.tools.guard(denyMemberMemory))
+    binding.disposers.push(...denyMemberMemoryTools(agent))
     binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-windows-superagent-teammate', order: 9_000, interpolate: false,
       text: teammateSection(() => this.host.teammate?.(agent.id),
         () => this.ctx.logger.warn('dsh-windows-superagent teammate %s is missing from the roster while its prompt section composes; its teammate section is empty', agent.id)) }))
@@ -628,25 +638,32 @@ export class Sessions {
     const configured = this.host.toolAllow?.('worker') ?? WORK_TOOLS
     const available = new Set(configured.filter(name => agent.ctx.tools.get(name, parent) !== undefined))
     const allow = resolveToolAllow([...configured], available, WORK_TOOLS)
-    return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(denyMemberMemory), agent.ctx.tools.guard(() => {
+    const deny = inheritedMemoryTools(agent)
+    return [agent.ctx.tools.restrict({ allow, ...(deny.length > 0 ? { deny } : {}) }), agent.ctx.tools.guard(denyMemberMemory), agent.ctx.tools.guard(() => {
       const current = store.tickets.get(ticketId)
       return !current || !liveTicket(current) ? 'Ticket ended; new work needs a new authorized ticket' : undefined
     })]
   }
   /**
    * A subagent of an Executor Session, or of one of its subagents, which runs under DSH's `standard` preset with the worker's
-   * permissions, gets the same work tools as the worker, and none once the worker's ticket ended. Any other agent is left as
-   * it is.
+   * permissions, gets the same work tools as the worker, and none once the worker's ticket ended. A subagent of a team
+   * teammate loses its mnemon tools; the main Session's subagents (mnemon's own memory review children) are left alone.
    */
   private limitSubagent(agent: Agent): void {
     let parent = agent.session.header.parentSession
-    // Up the subagents' parents to the worker, which are loaded while their subagents run.
-    for (let depth = 0; parent !== undefined && ticketOfSession(parent) === undefined && depth < 8; depth++) {
+    for (let depth = 0; parent !== undefined && depth < 8; depth++) {
+      const ticketId = ticketOfSession(parent)
+      if (ticketId !== undefined) {
+        if (this.host.store.tickets.get(ticketId)) this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true })
+        return
+      }
+      if (parent === this.host.masterId) return
+      if (this.host.teammate?.(parent) !== undefined) {
+        this.bindings.set(agent, { disposers: denyMemberMemoryTools(agent), subagent: true })
+        return
+      }
       parent = this.ctx.agents.get(parent)?.session.header.parentSession
     }
-    const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
-    if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true })
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {

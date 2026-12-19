@@ -20,6 +20,11 @@ export const MANDATORY_TOOLS: readonly string[] = ['orchestrator_team_report']
 export const MEMORY_WRITE_TOOLS: readonly string[] = ['mnemon_runtime_memory', 'mnemon_document_create', 'mnemon_document_manage',
   'mnemon_remember', 'mnemon_link', 'mnemon_forget', 'mnemon_memory_body_create', 'mnemon_memory_body_update',
   'mnemon_memory_body_merge', 'mnemon_view_action']
+/** Every tool dsh-mnemon registers; member Sessions see and call none of them, while the main Session keeps its own copy. */
+export const MNEMON_TOOLS: readonly string[] = ['mnemon_view_route', 'mnemon_view_action', 'mnemon_memory_bodies', 'mnemon_recall',
+  'mnemon_related', 'mnemon_status', 'mnemon_document_search', 'mnemon_document_create', 'mnemon_document_manage',
+  'mnemon_runtime_memory', 'mnemon_remember', 'mnemon_link', 'mnemon_forget', 'mnemon_memory_body_create',
+  'mnemon_memory_body_update', 'mnemon_memory_body_merge', 'mnemon_subagent_result']
 /** The profile entry whose volatile Config fields carry the role allow lists. */
 export const PLUGIN_ENTRY = 'dsh-windows-superagent'
 
