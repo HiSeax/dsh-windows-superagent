@@ -263,9 +263,9 @@ function rootLayoutLabel(layout) {
   return layout === 'compact' && window.innerWidth <= 430 ? 'mobile' : layout
 }
 
-/** N>7 splits into left ceil(N/2) and right floor(N/2); narrow layouts stay one column. */
-function memberColumns(members, layout) {
-  if (members.length <= 7 || layout === 'compact') return { split: false, left: members, right: [] }
+/** N>7 always splits into left ceil(N/2) and right floor(N/2), including narrow sidebar layouts. */
+function memberColumns(members) {
+  if (members.length <= 7) return { split: false, left: members, right: [] }
   const leftCount = Math.ceil(members.length / 2)
   return { split: true, left: members.slice(0, leftCount), right: members.slice(leftCount) }
 }
@@ -292,7 +292,7 @@ function renderTeam() {
   const lead = leadRow() ?? rows[0]
   const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
   const workers = temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)).join('')
-  const columns = memberColumns(members, layout)
+  const columns = memberColumns(members)
   const split = columns.split
   const leadHtml = lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
     (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'

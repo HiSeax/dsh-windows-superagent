@@ -984,25 +984,41 @@ section { margin-bottom: 24px; }
 #team.team-tree[data-layout="single"][data-density="compact"] .team-lead .card { width: 100%; }
 #team.team-tree[data-layout="single"][data-density="compact"] .team-members .card { min-width: min(320px, 100%); }
 
-@media (max-width: 899px) {
-  #team.team-tree[data-layout="split"] {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 16px;
-    padding-left: 0;
-    padding-right: 0;
-  }
-  #team.team-tree[data-layout="split"] .team-members,
-  #team.team-tree[data-layout="split"] .team-lead {
-    width: 100%;
-    max-width: 420px;
-    margin: 0 auto;
-  }
-  #team.team-tree[data-layout="split"] .team-members .card,
-  #team.team-tree[data-layout="split"] .team-lead .card { width: 100%; }
-  #team.team-tree[data-layout="split"] .team-members .card { min-width: min(320px, 100%); }
+/* Sidebar/narrow split: keep left | lead | right; shrink cards instead of stacking. */
+#team.team-tree[data-layout="split"][data-density="compact"] {
+  --member-card-w: clamp(98px, 27vw, 180px);
+  --lead-card-w: clamp(98px, 27vw, 180px);
+  --member-card-h: 64px;
+  --member-gap: 4px;
+  column-gap: clamp(4px, 1.5vw, 16px);
+  padding-left: 16px;
+  padding-right: 16px;
 }
+#team.team-tree[data-layout="split"][data-density="compact"] .team-members {
+  width: var(--member-card-w);
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: visible;
+  padding: 0;
+}
+#team.team-tree[data-layout="split"][data-density="compact"] .team-members .card {
+  min-height: var(--member-card-h);
+  padding: 4px 6px;
+  gap: 1px;
+}
+#team.team-tree[data-layout="split"][data-density="compact"] .team-lead .card {
+  width: var(--lead-card-w);
+  min-height: 76px;
+  padding: 5px 7px;
+}
+#team.team-tree[data-layout="split"][data-density="compact"] .member-name { font-size: 11px; line-height: 14px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .member-role { font-size: 9px; line-height: 11px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .member-line .sub { font-size: 9.5px; line-height: 12px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .member-line { gap: 3px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .member-meta { gap: 2px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .state-chip { font-size: 9px; line-height: 12px; padding: 0 4px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .member-head { gap: 4px; }
+#team.team-tree[data-layout="split"][data-density="compact"] .avatar { width: 20px; height: 20px; flex: none; }
 @media (max-width: 430px) {
   #team.team-tree[data-layout="single"][data-density="compact"] .card { min-height: 88px; }
 }

@@ -70,9 +70,10 @@ describe('layout v2 member columns', () => {
     })
   })
 
-  it('falls back to one column for N>7 in compact and mobile layouts', () => {
+  it('splits N>7 in compact and mobile layouts too; narrow only scales the cards', () => {
     const rows = Array.from({ length: 16 }, (_, index) => String(index + 1))
-    expect(memberColumns(rows, 'compact')).toEqual({ split: false, left: rows, right: [] })
+    expect(memberColumns(rows, 'compact')).toEqual({ split: true, left: rows.slice(0, 8), right: rows.slice(8) })
+    expect(memberColumns(rows, 'mobile')).toEqual({ split: true, left: rows.slice(0, 8), right: rows.slice(8) })
   })
 
   it('renders the three-column split DOM and the single-lane fallback', () => {
@@ -107,8 +108,14 @@ describe('layout v2 CSS', () => {
     expect(css).toContain('#team.team-tree[data-layout="single"][data-density="compact"] .team-members {')
     expect(css).toMatch(/max-width: 420px;/)
     expect(css).toContain('min-width: min(320px, 100%);')
-    expect(css).toContain('@media (max-width: 899px) {')
     expect(css).toContain('@media (max-width: 430px) {')
+  })
+
+  it('keeps N>7 split in compact/sidebar width by shrinking cards instead of stacking', () => {
+    expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] {')
+    expect(css).toContain('--member-card-w: clamp(98px, 27vw, 180px);')
+    expect(css).toContain('--lead-card-w: clamp(98px, 27vw, 180px);')
+    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\]\[data-density="compact"\] \.team-members \{[\s\S]*?overflow-y: visible;/)
   })
 
   it('keeps edges inside the lanes and vertical in the single column', () => {
