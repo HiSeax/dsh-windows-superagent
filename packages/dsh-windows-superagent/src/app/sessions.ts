@@ -271,6 +271,12 @@ export class Sessions {
     // Repair a teammate whose report tool was unregistered by an earlier lifecycle before it takes another step, and
     // apply a tool policy saved during a previous turn at the first step of the next turn.
     ctx.on('agent/pre-step', async ({ agent }, next) => {
+      if (agent.id === this.host.masterId) {
+        const binding = this.bindings.get(agent)
+        // A late-loaded plugin (MCP, memory, web, etc.) can make a previously unavailable saved tool available. Re-decorate
+        // so the static allow rule includes it; otherwise the saved tool configuration appears to silently lose tools.
+        if (binding && binding.toolsKey !== JSON.stringify(this.masterTools(agent).allow)) await this.decorate(agent)
+      }
       if (agent.id !== this.host.masterId && this.host.teammate?.(agent.id)) {
         const binding = this.bindings.get(agent)
         if (!this.hasTeammateReport(agent)) this.ctx.logger.warn('dsh-windows-superagent teammate %s lost orchestrator_team_report; re-decorating before its step', agent.id)
@@ -522,6 +528,19 @@ export class Sessions {
       .catch((error: unknown) => this.ctx.logger.warn('dsh-windows-superagent could not remind %s to report: %s', agent.id, String(error)))
   }
 
+  /** The main Session's effective allow list; also the signature used to reapply it when late-loaded tools arrive. */
+  private masterTools(agent: Agent): { shell: string; allow: string[] } {
+    const shell = shellToolOf(agent)
+    // The allow list is volatile configuration; only names inherited in this Session's parent scope may reach `restrict`,
+    // because DSH throws on an unknown name instead of silently ignoring it.
+    const inherited = this.host.toolAllow?.('orchestrator') ?? DEFAULT_ORCHESTRATOR_TOOLS
+    // The default carries the platform's shell name; an agent inheriting the other shell gets its own name instead.
+    const configured = inherited.map(name => name === SHELL_TOOL ? shell : name)
+    const parent = scopeParentOf(agent)
+    const available = new Set(configured.filter(name => agent.ctx.tools.get(name, parent) !== undefined))
+    return { shell, allow: resolveToolAllow(configured, available, DEFAULT_ORCHESTRATOR_TOOLS) }
+  }
+
   private async decorate(agent: Agent): Promise<void> {
     // Re-decorate idempotently: a stale binding must not suppress the rebuild that re-registers the report tool.
     if (this.bindings.has(agent)) this.release(agent)
@@ -567,16 +586,8 @@ export class Sessions {
     const register = this.registerTool(agent, binding)
     for (const tool of host.tools(agent, ticket)) register(tool.name, tool.description, tool.schema, tool.execute)
     if (master) {
-      const shell = shellToolOf(agent)
-      // The main Session asks a person with the official `ask_user_question` card (preset row `tool-ask-user`); workers never do.
-      // The allow list is volatile configuration; only names inherited in this Session's parent scope may reach `restrict`,
-      // because DSH throws on an unknown name instead of silently ignoring it.
-      const inherited = host.toolAllow?.('orchestrator') ?? DEFAULT_ORCHESTRATOR_TOOLS
-      // The default carries the platform's shell name; an agent inheriting the other shell gets its own name instead.
-      const configured = inherited.map(name => name === SHELL_TOOL ? shell : name)
-      const parent = scopeParentOf(agent)
-      const available = new Set(configured.filter(name => agent.ctx.tools.get(name, parent) !== undefined))
-      const allow = resolveToolAllow(configured, available, DEFAULT_ORCHESTRATOR_TOOLS)
+      const { shell, allow } = this.masterTools(agent)
+      binding.toolsKey = JSON.stringify(allow)
       binding.disposers.push(agent.ctx.tools.restrict({ allow }),
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent), shell)))
     } else {
