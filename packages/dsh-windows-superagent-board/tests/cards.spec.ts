@@ -56,7 +56,8 @@ describe('cards are whole, draggable blocks', () => {
   })
 
   it('marks the lane containers and gives every reorderable card an order key', () => {
-    expect(source).toContain('<div class="team-members" data-lane="members">')
+    expect(source).toContain('team-members-left')
+    expect(source).toContain('data-lane="${name}"')
     expect(source).toContain('data-lane="bucket:${group.key}"')
     expect(source).toMatch(/data-order-key="\$\{escapeHtml\(row\.id\)\}"/)
     expect(source).toMatch(/data-ticket-id="\$\{escapeHtml\(ticket\.id\)\}" data-order-key="\$\{escapeHtml\(ticket\.id\)\}"/)
@@ -72,6 +73,6 @@ describe('cards are whole, draggable blocks', () => {
   it('keeps keyboard reordering next to plain focus movement', () => {
     expect(source).toContain("event.key !== 'ArrowUp' && event.key !== 'ArrowDown'")
     expect(source).toContain('if (!event.altKey) { neighbour.focus(); return }')
-    expect(source).toContain('saveOrder(lane.dataset.lane')
+    expect(source).toContain('saveLaneOrder(lane)')
   })
 })

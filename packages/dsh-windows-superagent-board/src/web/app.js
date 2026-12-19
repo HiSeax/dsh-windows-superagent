@@ -246,9 +246,17 @@ function temporaryWorkerCard(worker, index) {
       </article>`
 }
 
+/** The board's density from its own content width, with the viewport as the narrow fallback. */
+function teamLayout(container) {
+  const width = container.clientWidth || window.innerWidth
+  if (window.innerWidth < 900 || width < 760) return 'compact'
+  return width < 1180 ? 'medium' : 'wide'
+}
+
 function renderTeam() {
   const container = document.querySelector('#team')
-  const signature = JSON.stringify({ roster, main, teamDown, aliases, temporaryWorkers,
+  const layout = teamLayout(container)
+  const signature = JSON.stringify({ roster, main, teamDown, aliases, temporaryWorkers, layout,
     tickets: (board?.tickets ?? []).map(ticket => [ticket.id, ticket.title, ticket.state, ticket.ownerMemberId, ticket.updatedAt]) })
   if (container.dataset.signature === signature && container.children.length > 0) return
   container.dataset.signature = signature
@@ -266,10 +274,21 @@ function renderTeam() {
   const lead = leadRow() ?? rows[0]
   const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
   const workers = temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)).join('')
+  const split = members.length > 7 && layout !== 'compact'
+  const leadHtml = lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
+    (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
+  const lane = (name, rows) => `<div class="team-members${name === 'members-left' ? ' team-members-left' : name === 'members-right' ? ' team-members-right' : ''}" data-lane="${name}">${rows.map(row => memberCard(row, false)).join('')}</div>`
+  let membersHtml
+  if (split) {
+    const half = Math.ceil(members.length / 2)
+    membersHtml = lane('members-left', members.slice(0, half)) + leadHtml + lane('members-right', members.slice(half))
+  } else {
+    membersHtml = leadHtml + lane('members', members)
+  }
   container.className = 'team-tree'
-  container.innerHTML = (lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
-    (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>') +
-    `<div class="team-members" data-lane="members">${members.map(row => memberCard(row, false)).join('')}</div>` +
+  container.dataset.layout = split ? 'split' : 'single'
+  container.dataset.density = layout
+  container.innerHTML = membersHtml +
     (lead !== undefined && (members.length > 0 || temporaryWorkers.length > 0) ? '<svg class="team-edges" aria-hidden="true"></svg>' : '')
   requestAnimationFrame(drawEdges)
 }
@@ -405,11 +424,14 @@ function drawEdges() {
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))
   const lead = leadCard.getBoundingClientRect()
-  const x1 = lead.right - box.left
+  const leadLeft = lead.left - box.left
+  const leadRight = lead.right - box.left
   const y1 = lead.top - box.top + lead.height / 2
   svg.innerHTML = '<defs id="edge-signal-defs">' + SIGNAL_GLOW + '</defs>' + cards.map((card, index) => {
     const rect = card.getBoundingClientRect()
-    const x2 = rect.left - box.left - 3
+    const leftLane = card.closest('.team-members-left') !== null
+    const x1 = leftLane ? leadLeft : leadRight
+    const x2 = leftLane ? rect.right - box.left + 3 : rect.left - box.left - 3
     const y2 = rect.top - box.top + rect.height / 2
     const state = card.dataset.state ?? 'idle'
     const live = state === 'working'
@@ -418,7 +440,7 @@ function drawEdges() {
     if (!live) return '<path class="edge edge-idle" data-state="' + state + '" d="' + d + '" />'
     // Extend the real curve backwards horizontally inside the lead; the straight lead-in shares the curve's
     // tangent at x1, so the digits stay on the visible line as they emerge.
-    const signalStart = x1 - Math.max(0, lead.width - 26)
+    const signalStart = leftLane ? x1 + Math.max(0, lead.width - 26) : x1 - Math.max(0, lead.width - 26)
     const signalD = 'M ' + signalStart.toFixed(1) + ' ' + y1.toFixed(1) + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
       ' C ' + middle.toFixed(1) + ' ' + y1.toFixed(1) + ', ' + middle.toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
     return '<path class="edge edge-live" id="edge-live-' + index + '" data-state="' + state + '" d="' + d + '" />' +
@@ -453,7 +475,7 @@ function drawEdges() {
   })
 }
 
-window.addEventListener('resize', () => requestAnimationFrame(drawEdges))
+window.addEventListener('resize', () => { renderTeam(); requestAnimationFrame(drawEdges) })
 
 /* ---------- Card order: every card is one whole block, dragged or keyed to reorder inside its lane ---------- */
 
@@ -480,6 +502,19 @@ function saveOrder(lane, ids) {
   else order[lane] = ids
   orderCache = order
   try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)) } catch { /* a read-only page keeps the in-memory order */ }
+}
+
+/** The split view keeps one logical `members` order: left lane first, then right lane. */
+function saveLaneOrder(lane) {
+  const name = lane.dataset.lane ?? ''
+  if (name === 'members-left' || name === 'members-right') {
+    const left = document.querySelector('#team [data-lane="members-left"]')
+    const right = document.querySelector('#team [data-lane="members-right"]')
+    const ids = [...(left instanceof HTMLElement ? laneIds(left) : []), ...(right instanceof HTMLElement ? laneIds(right) : [])]
+    saveOrder('members', ids)
+  } else {
+    saveOrder(name, laneIds(lane))
+  }
 }
 
 /** Applies one lane's saved order; rows it does not know yet keep their feed order after the known ones. */
@@ -567,7 +602,7 @@ function endDrag(commit) {
   }
   if (moved && commit && card instanceof HTMLElement && placeholder instanceof HTMLElement && lane instanceof HTMLElement) {
     lane.insertBefore(card, placeholder)
-    saveOrder(lane.dataset.lane ?? '', laneIds(lane))
+    saveLaneOrder(lane)
     drawEdges()
     swallowClick = true
     setTimeout(() => { swallowClick = false }, 0)
@@ -640,7 +675,7 @@ document.addEventListener('keydown', event => {
   if (!event.altKey) { neighbour.focus(); return }
   if (step > 0) lane.insertBefore(neighbour, card)
   else lane.insertBefore(card, neighbour)
-  saveOrder(lane.dataset.lane ?? '', laneIds(lane))
+  saveLaneOrder(lane)
   card.focus()
   drawEdges()
 })
