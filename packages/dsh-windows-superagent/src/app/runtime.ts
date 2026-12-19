@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import { SHUTDOWN_BUDGET_MS, shutdownBudget } from './shutdown.ts'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { lockSync } from 'proper-lockfile'
@@ -455,26 +456,30 @@ export class Runtime extends Service implements SourceHost {
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
     this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
+    // DSH force-exits the host 5 s after a shutdown request; a teardown that waits longer never sends
+    // `shutdown-complete` and blocks the desktop update handshake. Bound every wait, keeping a flush reserve.
+    const budget = shutdownBudget(SHUTDOWN_BUDGET_MS, message => { this.ctx.logger.warn(message) })
     try {
       this.assessor.stop()
       const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]
       const agents = ids.map(id => this.ctx.agents.get(id as SessionId)).filter((agent): agent is Agent => agent !== undefined)
       for (const agent of agents) agent.cancel({ kind: 'user' }, { keepInbox: true })
-      await Promise.allSettled([passes, this.effects.drain(), ...agents.map(agent => agent.whenIdle())])
+      await budget.bounded(Promise.allSettled([passes, this.effects.drain(), ...agents.map(agent => agent.whenIdle())]),
+        'sessions and effects')
       // The workers' jobs and subagents stop too: their ends would start worker turns without the tool limits released below.
-      await this.executor.shutdown()
+      await budget.bounded(this.executor.shutdown(), 'executor stop')
       this.executor.dispose()
       this.jobsRing?.dispose(); this.idleRestart?.dispose(); this.sessionSweep?.dispose()
       this.sessions.dispose()
       for (const dispose of this.disposers.reverse()) dispose()
-      await this.ctx.sessionPersistence.flush()
+      await budget.bounded(this.ctx.sessionPersistence.flush(), 'session flush', { protected: true })
     } finally {
       // Close the database before releasing the directory lock so another process cannot open the database mid-write; a compromised lock may already be released.
       this.setup.restore()
       try { this.store.close() } finally {
         const unreleased = (error: unknown) => { this.ctx.logger.warn('dsh-windows-superagent could not release its state directory lock: %s',
           String(error)) }
-        await this.releaseLock?.().catch(unreleased)
+        await budget.bounded(this.releaseLock?.() ?? Promise.resolve(), 'state lock release')
       }
     }
   }

@@ -1,10 +1,9 @@
 /** Host half: starts the aggregate endpoint and serves the plugin's iframe page over the host web server. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { startBoardServer } from './server.ts'
+import { startBoardServer, superagentStateDir } from './server.ts'
 
 export const name = 'dsh-windows-superagent-board'
 
@@ -21,9 +20,9 @@ export interface BoardHostContext {
   }
 }
 
-/** The loopback aggregate port; the plugin host can move it with the same env the server reads. */
-const BOARD_PORT = Number(process.env.DSH_SUPERAGENT_BOARD_PORT ?? '8917')
-const ALIASES_FILE = process.env.DSH_SUPERAGENT_ALIASES_FILE ?? join(homedir(), '.dsh', 'state', 'superagent', 'aliases.json')
+/** The aggregate server's actual loopback origin, set after it binds. */
+let boardOrigin = ''
+const ALIASES_FILE = process.env.DSH_SUPERAGENT_ALIASES_FILE ?? join(superagentStateDir(), 'aliases.json')
 
 type AliasMap = Record<string, string>
 
@@ -82,7 +81,7 @@ const ASSETS: Record<string, { file: URL; type: string }> = {
 /** Proxies the aggregate endpoint so the iframe can fetch its sibling `board.json` on the same origin. */
 const proxy = async (pathname: string, response: ServerResponse): Promise<void> => {
   try {
-    const upstream = await fetch(`http://127.0.0.1:${BOARD_PORT}${pathname}`)
+    const upstream = await fetch(`${boardOrigin}${pathname}`)
     const body = Buffer.from(await upstream.arrayBuffer())
     response.writeHead(upstream.status, {
       'content-type': upstream.headers.get('content-type') ?? 'application/json; charset=utf-8',
@@ -110,7 +109,7 @@ const readBody = async (request: IncomingMessage): Promise<Buffer> => {
 }
 
 /**
- * POST /superagent-board/<route> → the loopback 8917 server's matching route. The 8917 server owns the
+ * POST /superagent-board/<route> → the loopback board server's matching route. The server owns the
  * superagent token and forwards the JSON body; this route only relays status and body.
  */
 const postProxy = async (request: IncomingMessage, response: ServerResponse, upstreamPath: string): Promise<void> => {
@@ -128,7 +127,7 @@ const postProxy = async (request: IncomingMessage, response: ServerResponse, ups
     return
   }
   try {
-    const upstream = await fetch(`http://127.0.0.1:${BOARD_PORT}${upstreamPath}`, {
+    const upstream = await fetch(`${boardOrigin}${upstreamPath}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: body.toString('utf8'),
@@ -201,10 +200,12 @@ export async function apply(ctx: BoardHostContext): Promise<void> {
       },
     }
     const server = await startBoardServer({ subagents })
+    boardOrigin = server.url
     const disposeRoute = ctx.webServer.register({ kind: 'prefix', path: '/superagent-board', handler })
     ctx.effect(() => async () => {
       disposeRoute()
       await server.close()
+      boardOrigin = ''
     })
   } catch (error) {
     ctx.logger.error('dsh-windows-superagent-board: board server did not start: %s', String(error))

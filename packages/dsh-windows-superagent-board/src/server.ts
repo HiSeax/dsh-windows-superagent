@@ -7,21 +7,48 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { aggregate, type BoardData, type BoardPayload, type TeamInput, type TeamMemberInput } from './aggregate.ts'
 
-/** The board endpoint the page fetches; the sidebar page itself is rendered by the client half. */
-export const DEFAULT_PORT = 8917
-/** superagent's loopback origin; the env override keeps the smoke test off the real ports. */
-const SUPERAGENT_ORIGIN = process.env.DSH_SUPERAGENT_ORIGIN ?? 'http://127.0.0.1:8916'
-const SUPERAGENT_BOARD_URL = `${SUPERAGENT_ORIGIN}/board.json`
-const SUPERAGENT_TEAM_URL = `${SUPERAGENT_ORIGIN}/team`
-const SUPERAGENT_TEAM_ACTION_URL = `${SUPERAGENT_ORIGIN}/team/action`
-const TOKEN_PATH = process.env.DSH_SUPERAGENT_TOKEN_FILE ?? join(homedir(), '.dsh', 'state', 'superagent', 'board-token')
-const WORK_FILE = process.env.DSH_SUPERAGENT_WORK_FILE ?? join(homedir(), '.dsh', 'state', 'superagent', 'work-status.json')
+/** The board endpoint the page fetches; port 0 lets the OS pick a free loopback port, so two instances cannot collide. */
+export const DEFAULT_PORT = 0
+/** Default production state directory when neither DSH_HOME nor DSH_SUPERAGENT_STATE_DIR is set. */
+const DEFAULT_STATE_DIR = join(homedir(), '.dsh', 'state', 'superagent')
+/** Resolve the state directory of the superagent instance this board belongs to. */
+export function superagentStateDir(): string {
+  const explicit = process.env.DSH_SUPERAGENT_STATE_DIR?.trim()
+  if (explicit) return explicit
+  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
+  return join(home, 'state', 'superagent')
+}
+function isDefaultStateDir(): boolean {
+  if (process.env.DSH_SUPERAGENT_STATE_DIR !== undefined) return false
+  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
+  return home === join(homedir(), '.dsh')
+}
+const withoutTrailingSlash = (value: string): string => value.replace(/\/+$/u, '')
+/**
+ * Resolve the superagent loopback origin. Precedence: explicit env, the endpoint file written by superagent for this
+ * state directory, then the legacy production port only when this is the default state directory. An isolated
+ * instance with its own DSH_HOME therefore never falls back to the production 8916 port.
+ */
+export function superagentOrigin(): string {
+  const explicit = process.env.DSH_SUPERAGENT_ORIGIN?.trim()
+  if (explicit) return withoutTrailingSlash(explicit)
+  try {
+    const endpoint = JSON.parse(readFileSync(join(superagentStateDir(), 'board-endpoint.json'), 'utf8')) as { url?: unknown }
+    if (typeof endpoint.url === 'string' && endpoint.url.trim() !== '') return withoutTrailingSlash(endpoint.url.trim())
+  } catch {
+    // No endpoint yet: an isolated instance reports unavailable instead of reading production data.
+  }
+  if (isDefaultStateDir()) return `http://127.0.0.1:${process.env.DSH_SUPERAGENT_BOARD_PORT ?? '8916'}`
+  throw new Error('superagent board endpoint is unavailable; set DSH_SUPERAGENT_ORIGIN or DSH_SUPERAGENT_STATE_DIR')
+}
+const tokenPath = (): string => process.env.DSH_SUPERAGENT_TOKEN_FILE ?? join(superagentStateDir(), 'board-token')
+const workFile = (): string => process.env.DSH_SUPERAGENT_WORK_FILE ?? join(superagentStateDir(), 'work-status.json')
 const WORK_LIMIT = 6
 
 /** Reads the controller's per-round status file; missing or malformed files mean "no work yet". */
 async function readWorkStatus(): Promise<unknown[]> {
   try {
-    const parsed = JSON.parse(await readFile(WORK_FILE, 'utf8')) as unknown
+    const parsed = JSON.parse(await readFile(workFile(), 'utf8')) as unknown
     const list = Array.isArray(parsed)
       ? parsed
       : Array.isArray((parsed as { items?: unknown }).items)
@@ -79,7 +106,7 @@ export interface BoardServerHandle {
 /** Reads the superagent board token written by the superagent plugin; any failure means no board source. */
 function boardToken(): string | null {
   try {
-    return readFileSync(TOKEN_PATH, 'utf8').trim() || null
+    return readFileSync(tokenPath(), 'utf8').trim() || null
   } catch {
     return null
   }
@@ -152,7 +179,7 @@ export async function fetchSuperagentTeam(options: TeamFetchOptions = {}): Promi
   if (!token) return null
   const fetcher = options.fetcher ?? fetch
   try {
-    const response = await fetcher(SUPERAGENT_TEAM_URL, {
+    const response = await fetcher(`${superagentOrigin()}/team`, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
@@ -181,7 +208,7 @@ export async function fetchSuperagentBoard(): Promise<BoardPayload | null> {
   const token = boardToken()
   if (!token) return null
   try {
-    const response = await fetch(SUPERAGENT_BOARD_URL, {
+    const response = await fetch(`${superagentOrigin()}/board.json`, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
@@ -200,7 +227,7 @@ export async function forwardAction(kind: string, ticketId: string, options: For
   if (!token) return { status: 502, body: { ok: false, message: 'superagent 未就绪（缺少 board token）' } }
   const fetcher = options.fetcher ?? fetch
   try {
-    const response = await fetcher(`${SUPERAGENT_ORIGIN}/board/action`, {
+    const response = await fetcher(`${superagentOrigin()}/board/action`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ kind, ticketId }),
@@ -222,7 +249,7 @@ export async function forwardTeamAction(body: unknown, options: ForwardOptions =
   if (!token) return { status: 502, body: { ok: false, message: 'superagent 未就绪（缺少 board token）' } }
   const fetcher = options.fetcher ?? fetch
   try {
-    const response = await fetcher(SUPERAGENT_TEAM_ACTION_URL, {
+    const response = await fetcher(`${superagentOrigin()}/team/action`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
@@ -268,7 +295,7 @@ const sendJson = (response: ServerResponse, status: number, body: unknown): void
 }
 
 /**
- * Starts the loopback board endpoint on 127.0.0.1:8917 (override with `DSH_SUPERAGENT_BOARD_PORT`). The roster comes
+ * Starts the loopback board endpoint on 127.0.0.1 (port 0 by default, override with `DSH_SUPERAGENT_BOARD_PORT`). The roster comes
  * from superagent's `/team` and the tickets from its `board.json`, both read with the board token; a roster failure
  * reports `teamDown` while the ticket area keeps working.
  */

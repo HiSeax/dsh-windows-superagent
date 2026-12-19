@@ -152,9 +152,10 @@ npm run build
   own message (a 409/404 message is shown verbatim).
 - **移出焦点** carries the cost in its title and its confirmation hint:
   **移出后该工单不再接收这些线程的新消息**（恢复需重新订阅）.
-- Call chain: iframe `POST /superagent-board/action` → host route relays the same `{ kind, ticketId }` to
-  `127.0.0.1:8917/board/action` (status and body unchanged) → the 8917 server adds the superagent Bearer
-  token read from `~/.dsh/state/superagent/board-token` and posts `127.0.0.1:8916/board/action`.
+- Call chain: iframe `POST /superagent-board/action` → host route relays the same `{ kind, ticketId }` to the
+  loopback board server (status and body unchanged) → the board server adds the superagent Bearer
+  token read from this instance's state directory and posts the endpoint published in
+  `board-endpoint.json` (legacy default `127.0.0.1:8916` only for the default `~/.dsh` state directory).
 
 ## Data endpoint
 
@@ -164,11 +165,12 @@ npm run build
   start order. The page renders 临时工A/B/C from that order under the lead card and shows only the letter and
   `ticketTitle`; a released letter is recomputed away, so the active set stays A..N, and an empty array hides
   the block entirely.
-- Listen: `127.0.0.1:8917` (`DSH_SUPERAGENT_BOARD_PORT` overrides the port).
-- superagent source: read `~/.dsh/state/superagent/board-token` (owned by superagent, mode 600) and fetch
-  `http://127.0.0.1:8916/board.json` with `Authorization: Bearer <token>`. A missing token, timeout (1.5 s)
-  or non-2xx answer yields `board: null`, which the aggregate reports as
-  `degraded: { source: 'superagent', since }` while keeping the roster visible.
+- Listen: `127.0.0.1:0` (OS-assigned; `DSH_SUPERAGENT_BOARD_PORT` overrides). The public entry is the host route
+  `/superagent-board/`, so no fixed sidecar port is required.
+- superagent source: resolve the state directory from `DSH_SUPERAGENT_STATE_DIR`, else `$DSH_HOME/state/superagent`,
+  else `~/.dsh/state/superagent`; read `board-token` there and fetch the URL published in `board-endpoint.json`.
+  `DSH_SUPERAGENT_ORIGIN` overrides the endpoint. A missing token, timeout, or non-2xx answer yields `board: null`,
+  which the aggregate reports as `degraded: { source: 'superagent', since }` while keeping the roster visible.
 
 ## Host team roster (investigation result)
 

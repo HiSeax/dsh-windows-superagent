@@ -94,7 +94,8 @@ The repository itself can stay; nothing in DSH or superagent is modified.
   `sidebar.panellist`). A host release that changes the slot contract needs a matching update.
 - **roster projection**: `agentTeam` exists only when the experimental agent-team layer is mounted and the
   root session leads a team; otherwise the board is ticket-only.
-- **ports**: 8917 is fixed (override `DSH_SUPERAGENT_BOARD_PORT` if needed); 8916/token belong to superagent.
-  Running two board instances would collide on 8917.
-- **token**: 8917 reads `~/.dsh/state/superagent/board-token` (600). Missing/unreadable token degrades the
+- **ports**: the board sidecar uses port 0 (OS-assigned) by default; `DSH_SUPERAGENT_BOARD_PORT` overrides it.
+  The superagent endpoint comes from `board-endpoint.json` in this instance's state directory, or
+  `DSH_SUPERAGENT_ORIGIN`. Two instances therefore do not collide on a fixed 8917/8916.
+- **token**: the board reads `board-token` from the same state directory. Missing/unreadable token degrades the
   board; it must be the same stateDir superagent uses.

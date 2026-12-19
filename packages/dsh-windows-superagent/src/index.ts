@@ -16,8 +16,8 @@ export const name = 'dsh-windows-superagent'
 export const inject = ['agents', 'sessionController', 'sessionPersistence', 'workspaceRegistry', 'permissionPresets', 'tools', 'systemPrompt', 'skills', 'webServer', 'llm', 'subprocess']
 export { Config }
 
-/** The loopback board port; an environment override keeps it movable without touching the deployment schema. */
-const BOARD_PORT = Number(process.env.DSH_SUPERAGENT_BOARD_PORT ?? '8916')
+/** The loopback board port; 0 asks the OS for a free port so isolated instances cannot collide with production. */
+const BOARD_PORT = Number(process.env.DSH_SUPERAGENT_BOARD_PORT ?? '0')
 
 /** Reads the board token, creating a 32-byte hex one with owner-only permissions when the file is missing or empty. */
 function boardToken(stateDir: string): string {
@@ -100,8 +100,13 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
       action: boardActions(runtime.store, runtime.engine),
       team: runtime.team,
     })
+    try {
+      writeFileSync(join(machine.stateDir, 'board-endpoint.json'), JSON.stringify({ url: board.url }) + '\n', { mode: 0o600 })
+    } catch (error) {
+      ctx.logger.warn('dsh-windows-superagent could not publish its board endpoint: %s', String(error))
+    }
     ctx.effect(() => async () => { await board.close() })
-    ctx.logger.info('dsh-windows-superagent board listening on 127.0.0.1:%d', BOARD_PORT)
+    ctx.logger.info('dsh-windows-superagent board listening on %s', board.url)
   } catch (error) {
     ctx.logger.error('dsh-windows-superagent board did not start: %s', String(error))
   }
