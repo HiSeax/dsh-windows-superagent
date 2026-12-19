@@ -14,6 +14,9 @@ export const DEFAULT_ORCHESTRATOR_TOOLS: readonly string[] = ['skill', SHELL_TOO
 export const DEFAULT_WORKER_TOOLS: readonly string[] = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
   'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models',
   'send_message', 'list_agents', 'interrupt_agent']
+/** Local tools a spawned subagent needs for read-only review: inspect files and run a script or command. DSH filters names the preset does not expose. */
+export const SUBAGENT_REVIEW_TOOLS: readonly string[] = ['read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list',
+  'job_kill', 'skill']
 /** Tools registered in a Session's own scope that no role mask may remove. */
 export const MANDATORY_TOOLS: readonly string[] = ['orchestrator_team_report']
 /** Durable writes must only be enabled by an explicit user choice, never by a default. */

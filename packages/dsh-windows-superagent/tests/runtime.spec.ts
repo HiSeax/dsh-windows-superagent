@@ -1767,6 +1767,15 @@ it('gives a subagent of a worker only the worker\'s work tools, and none once th
   expect(restricts.get('child-2')).toBeUndefined()
 })
 
+it('gives a subagent of the main Session local review tools instead of the router-only surface', async () => {
+  await (controller.create as (options: { sessionId: string }) => Promise<void>)({ sessionId: 'main-child' })
+  const child = agents.get('main-child')! as unknown as { session: { header: { parentSession?: string } } }
+  child.session.header = { parentSession: runtime.masterId }
+  await (runtime as unknown as { ctx: Context }).ctx.parallel('agent/created', { agent: child } as never)
+  expect(restricts.get('main-child')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'skill'] }])
+  expect(guards.get('main-child')).toBeUndefined()
+})
+
 it('gives a subagent of a worker\'s subagent the same work tools and guard', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   const create = controller.create as (options: { sessionId: string }) => Promise<void>

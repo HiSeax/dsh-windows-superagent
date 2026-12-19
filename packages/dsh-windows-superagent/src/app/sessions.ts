@@ -18,7 +18,7 @@ import { RetryHealth, type RetryHealthEvent } from './retry-health.ts'
 import { initializeRoleModel } from './role-models.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
-import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, resolveToolAllow, SHELL_TOOL, type ToolRole } from './tool-policy.ts'
+import { DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, resolveToolAllow, SHELL_TOOL, SUBAGENT_REVIEW_TOOLS, type ToolRole } from './tool-policy.ts'
 import type { Store } from './store.ts'
 import type { TeamReports, TeammateBrief } from './team.ts'
 import { KV } from '../kv.ts'
@@ -616,19 +616,29 @@ export class Sessions {
     })]
   }
   /**
-   * A subagent of an Executor Session, or of one of its subagents, which runs under DSH's `standard` preset with the worker's
-   * permissions, gets the same work tools as the worker, and none once the worker's ticket ended. Any other agent is left as
-   * it is.
+   * A subagent of a managed Session: a worker's descendant keeps the worker's Ticket tools and guard; a subagent created by
+   * the main Session or a teammate keeps the local review tools even though its parent preset may be navigation-only. An
+   * unrelated Session's subagent is left as it is.
    */
   private limitSubagent(agent: Agent): void {
     let parent = agent.session.header.parentSession
-    // Up the subagents' parents to the worker, which are loaded while their subagents run.
-    for (let depth = 0; parent !== undefined && ticketOfSession(parent) === undefined && depth < 8; depth++) {
+    let workerTicketId: string | undefined
+    let managedParent = false
+    for (let depth = 0; parent !== undefined && depth < 8; depth++) {
+      const ticketId = ticketOfSession(parent)
+      if (ticketId !== undefined) { workerTicketId = ticketId; break }
+      if (parent === this.host.masterId || this.host.teammate?.(parent) !== undefined) { managedParent = true; break }
       parent = this.ctx.agents.get(parent)?.session.header.parentSession
     }
-    const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
-    if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true })
+    if (workerTicketId !== undefined && this.host.store.tickets.get(workerTicketId)) {
+      this.bindings.set(agent, { disposers: this.workOnly(agent, workerTicketId), subagent: true })
+      return
+    }
+    if (!managedParent) return
+    const toolParent = scopeParentOf(agent)
+    const available = new Set(SUBAGENT_REVIEW_TOOLS.filter(name => agent.ctx.tools.get(name, toolParent) !== undefined))
+    const allow = resolveToolAllow([...SUBAGENT_REVIEW_TOOLS], available, SUBAGENT_REVIEW_TOOLS)
+    this.bindings.set(agent, { disposers: [agent.ctx.tools.restrict({ allow })], subagent: true })
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {
