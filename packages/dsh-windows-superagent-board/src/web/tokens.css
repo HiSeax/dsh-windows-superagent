@@ -463,7 +463,7 @@ section { margin-bottom: 24px; }
 .card .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .member-head { gap: 6px; }
 .card .foot { margin-top: 0; }
-/* Lead is vertically centered against the full member column; edges are right-angle bus runs in the gap. */
+/* Lead is vertically centered against the full member column; edges are right-angle bus runs with rounded corners. */
 #team.team-tree { align-items: center; }
 .team-lead { align-self: center; }
 .team-edges .edge { stroke-linecap: round; }
@@ -671,7 +671,7 @@ section { margin-bottom: 24px; }
   .team-edges .edge-glow { display: none; }
 }
 /* Final edge language: solid grey idle, solid yellow running + random 0/1 signal strings + endpoint dots. */
-.team-edges .edge { fill: none; stroke: #dadce0; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: none; opacity: .9; animation: none; pointer-events: stroke; }
+.team-edges .edge { fill: none; stroke: #dadce0; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: none; opacity: .9; animation: none; pointer-events: stroke; }
 .team-edges .edge.edge-live { stroke: #FBBC05; stroke-width: 2; opacity: 1; }
 .team-edges .edge:hover { stroke: #F29900; }
 .team-edges .edge-signal {

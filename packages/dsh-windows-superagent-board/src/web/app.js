@@ -432,19 +432,43 @@ function edgeCardVisible(card) {
   return centreX >= laneRect.left - 1 && centreX <= laneRect.right + 1 && centreY >= laneRect.top - 1 && centreY <= laneRect.bottom + 1
 }
 
+const EDGE_FILLET_RADIUS = 6
+
 /** A lead-to-member connector bends horizontally at the gap, then vertically, then horizontally into the card. */
 function horizontalEdgePath(x1, y1, x2, y2, bendX) {
+  const radius = Math.min(EDGE_FILLET_RADIUS, Math.abs(bendX - x1), Math.abs(x2 - bendX), Math.abs(y2 - y1) / 2)
+  if (radius < 0.5) {
+    return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+      ' L ' + bendX.toFixed(1) + ' ' + y1.toFixed(1) +
+      ' L ' + bendX.toFixed(1) + ' ' + y2.toFixed(1) +
+      ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+  }
+  const sx = x2 >= x1 ? 1 : -1
+  const sy = y2 >= y1 ? 1 : -1
   return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-    ' L ' + bendX.toFixed(1) + ' ' + y1.toFixed(1) +
-    ' L ' + bendX.toFixed(1) + ' ' + y2.toFixed(1) +
+    ' L ' + (bendX - sx * radius).toFixed(1) + ' ' + y1.toFixed(1) +
+    ' Q ' + bendX.toFixed(1) + ' ' + y1.toFixed(1) + ' ' + bendX.toFixed(1) + ' ' + (y1 + sy * radius).toFixed(1) +
+    ' L ' + bendX.toFixed(1) + ' ' + (y2 - sy * radius).toFixed(1) +
+    ' Q ' + bendX.toFixed(1) + ' ' + y2.toFixed(1) + ' ' + (bendX + sx * radius).toFixed(1) + ' ' + y2.toFixed(1) +
     ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
 }
 
 /** A lead-above-members connector drops vertically, crosses at the midpoint, then drops into the card. */
 function verticalEdgePath(x1, y1, x2, y2, bendY) {
+  const radius = Math.min(EDGE_FILLET_RADIUS, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2)
+  if (radius < 0.5) {
+    return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+      ' L ' + x1.toFixed(1) + ' ' + bendY.toFixed(1) +
+      ' L ' + x2.toFixed(1) + ' ' + bendY.toFixed(1) +
+      ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+  }
+  const sx = x2 >= x1 ? 1 : -1
+  const sy = y2 >= y1 ? 1 : -1
   return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-    ' L ' + x1.toFixed(1) + ' ' + bendY.toFixed(1) +
-    ' L ' + x2.toFixed(1) + ' ' + bendY.toFixed(1) +
+    ' L ' + x1.toFixed(1) + ' ' + (bendY - sy * radius).toFixed(1) +
+    ' Q ' + x1.toFixed(1) + ' ' + bendY.toFixed(1) + ' ' + (x1 + sx * radius).toFixed(1) + ' ' + bendY.toFixed(1) +
+    ' L ' + (x2 - sx * radius).toFixed(1) + ' ' + bendY.toFixed(1) +
+    ' Q ' + x2.toFixed(1) + ' ' + bendY.toFixed(1) + ' ' + x2.toFixed(1) + ' ' + (bendY + sy * radius).toFixed(1) +
     ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
 }
 
@@ -495,10 +519,7 @@ function drawEdges() {
       d = verticalEdgePath(x1, y1, x2, y2, middle)
       const signalStartY = y1 - Math.max(0, lead.height - 26)
       signalD = 'M ' + x1.toFixed(1) + ' ' + signalStartY.toFixed(1) +
-        ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-        ' L ' + x1.toFixed(1) + ' ' + middle.toFixed(1) +
-        ' L ' + x2.toFixed(1) + ' ' + middle.toFixed(1) +
-        ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+        ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + d.slice(d.indexOf(' L '))
     } else {
       const leftSide = rect.left + rect.width / 2 < lead.left + lead.width / 2
       x1 = leftSide ? leadLeft : leadRight
@@ -511,10 +532,7 @@ function drawEdges() {
       // first segment so the digits stay on the visible line as they emerge.
       const signalStart = leftSide ? x1 + Math.max(0, lead.width - 26) : x1 - Math.max(0, lead.width - 26)
       signalD = 'M ' + signalStart.toFixed(1) + ' ' + y1.toFixed(1) +
-        ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-        ' L ' + middle.toFixed(1) + ' ' + y1.toFixed(1) +
-        ' L ' + middle.toFixed(1) + ' ' + y2.toFixed(1) +
-        ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
+        ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + d.slice(d.indexOf(' L '))
     }
     if (!live) return '<path class="edge edge-idle" data-state="' + state + '" d="' + d + '" />'
     return '<path class="edge edge-live" id="edge-live-' + index + '" data-state="' + state + '" d="' + d + '" />' +

@@ -125,8 +125,11 @@ describe('layout v2 CSS', () => {
     expect(css).toContain('column-gap: var(--lane-gap);')
     expect(source).toContain('function horizontalEdgePath(x1, y1, x2, y2, bendX)')
     expect(source).toContain('function verticalEdgePath(x1, y1, x2, y2, bendY)')
-    expect(source).toContain("' L ' + bendX.toFixed(1) + ' ' + y2.toFixed(1) +")
+    expect(source).toContain('const EDGE_FILLET_RADIUS = 6')
+    expect(source).toContain("' Q '")
+    expect(source).toContain('const radius = Math.min(EDGE_FILLET_RADIUS')
     expect(source).not.toContain("' C '")
+    expect(css).toContain('stroke-linejoin: round;')
   })
 
   it('centres the lead in the member row and keeps temporary workers below it', () => {
