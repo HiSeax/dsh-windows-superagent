@@ -3,7 +3,15 @@
 All notable changes to `dsh-windows-superagent` (formerly `dsh-superagent`) are recorded here.
 This is a research prototype; entries describe user-visible behaviour, not a stability promise.
 
-## 未发布 — 2026-12-19（0.3.0 之后）
+## 未发布 — 2026-12-20（0.3.0 之后，本次已推送 origin/main）
+
+**把 12-19 的 superagent / board 更新、桌面看门狗会话维护脚本和当前 rev15 主控 / 成员提示词一起发布。** 逐项说明与生效条件见 [docs/RELEASE-NOTES-20261220.md](docs/RELEASE-NOTES-20261220.md)。
+
+- **superagent / board 更新 / Recent plugin updates** — 本地已提交的 `9cd290a`（rev12 默认提示词）、`537da26`（飞书文字清理）、`ab82389`（对齐测试）与 board 的 `3323f79`、`60f2636`、`6365782`、`f2ec09b`、`d13232f` 等共 20 个提交已核对齐全、工作区干净，本次推送 `origin/main`。生效：目标机器更新插件并重启 DeepSeek Harness。
+- **看门狗会话维护 / Watchdog session maintenance** — 新增 `tools/desktop-watchdog.ps1`、`tools/session-log-autotruncate.mjs`、`tools/session-log-autotruncate-hidden.vbs` 原样快照与 `tools/README-watchdog.md`。每小时 tick；`.bak` 保留 7 天、归档保留 30 天；`status.json` 写纯 ASCII 摘要；裁切复用 surface-preserving 的 `shrinkPreservingSurface`，保持当前上下文节点、压缩摘要和结构事件不变。替换后再读回前缀，跑 catalog/format/store 三层校验并比对 surface 签名；失败自动从 `.bak` 还原并在 manifest 标记 `rolled-back`。生效：需在目标机器部署并重启看门狗进程；仅推送仓库不会启用维护。本机运行时裁切安全修复已单独完成并验证，`tools/` 为最终脚本快照。
+- **主控 / 成员提示词 rev15 / Role prompts** — 主控默认文本加入「补充信息必须插入」：给正在跑的成员补充上下文用 `steer` 直接插入当前回合，后续连续性工作用 `queue`。成员默认文本与 rev15 一致；团队三段保持 rev12 入仓内容，飞书文字仍不在内置角色提示词中。测试与文档已同步默认文本哈希、长度上限和 steer / queue 断言。生效：升级插件并重启 DeepSeek Harness；有手工覆盖的团队需在提示词面板确认新默认。
+
+## 未发布 — 2026-12-19（0.3.0 之后，已并入 2026-12-20 发布）
 
 **成员不再接触 mnemon 记忆系统；看板成员区恢复左右分列并修好窄侧栏；工单区改成三列并排、每列前 5 条带翻页；主控报告唤醒与工具白名单修复。** 详细说明见 \docs/RELEASE-NOTES-20261219.md\。
 

@@ -83,7 +83,7 @@ These wrappers and directories establish defaults, not a security boundary. A wo
 
 ## Delivery and merging
 
-The shipped revision-12 delivery requirements keep work on this machine: the Executor commits in the Ticket directory, does not push or open, update or close a pull request, and reports what changed, how it was verified and what remains undone. The host has no merge-specific decision logic. A team that wants pull requests, auto-merge or reviewer credits must put those instructions in the Delivery requirements prompt section.
+The shipped delivery requirements (from revision 12) keep work on this machine: the Executor commits in the Ticket directory, does not push or open, update or close a pull request, and reports what changed, how it was verified and what remains undone. The host has no merge-specific decision logic. A team that wants pull requests, auto-merge or reviewer credits must put those instructions in the Delivery requirements prompt section.
 
 Reviews without a body, such as approvals, still arrive as Triggers and can wake an Executor waiting for review. These instructions govern the agent, not GitHub's merge rules. To enforce approvals, require them in branch protection and dismiss stale approvals.
 

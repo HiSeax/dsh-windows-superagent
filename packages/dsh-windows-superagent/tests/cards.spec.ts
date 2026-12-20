@@ -104,6 +104,9 @@ const RULES: [rule: string, file: string, says: string[], gone?: string[]][] = [
     ['新工作默认派给**常驻成员**', '只有当常驻成员全部 running（忙）或没有合适人选时']],
   ['Every new task creates a ticket first', 'orchestrator',
     ['**新任务（无论大小、无论派给常驻成员还是临时 worker）先 orchestrator_ticket_create 建工单**']],
+  ['补充信息 steers a running member; follow-up work queues', 'orchestrator',
+    ['补充信息必须插入（用户 2026-12-20 定，当日修正）', '用 orchestrator_team_message 的 steer 模式直接打断成员本轮会话',
+      '安排后续连续性工作（成员当前回合结束后再做的工作、下一阶段任务）用 queue 排队即可']],
   ['A worker finishes with orchestrator_report and distinguishes drafts from completed work', 'worker',
     ['Finish with orchestrator_report and distinguish completed work from an incomplete draft.']],
   ['Reading context changes nothing', 'cli', ['Do not alter remote state, authorization, or configuration while reading.']],
@@ -126,7 +129,7 @@ it.each(RULES)('%s (%s)', (_rule, file, says, gone = []) => {
 })
 
 it('keeps each role\'s own instructions bounded', () => {
-  expect(masterPrompt.length).toBeLessThan(3600)
+  expect(masterPrompt.length).toBeLessThan(3800)
   expect(workerPrompt.length).toBeLessThan(1000)
 })
 

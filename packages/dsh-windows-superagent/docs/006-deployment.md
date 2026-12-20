@@ -194,7 +194,7 @@ Setup must succeed before polling or work starts. Overview lists missing require
    ```
 
    List personal CLIs, such as one signed in to your own account, as blocked commands.
-4. **Prompts.** The shipped sections are revision 12: communication clarifies ambiguity and documents the `/report` page; delivery commits locally in the ticket directory. Edit them if the team wants pull requests, auto-merge or other delivery wording.
+4. **Prompts.** The shipped team sections come from revision 12: communication clarifies ambiguity and documents the `/report` page; delivery commits locally in the ticket directory. The shipped main role prompt comes from revision 15 and adds the steer/queue rule for live members. Edit them if the team wants pull requests, auto-merge or other delivery wording.
 
 ### Management API
 

@@ -83,14 +83,16 @@ it('reads an exact prompt file without collapsing paragraphs or trimming line en
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-it('keeps the revision-12 prompt text as the built-in defaults, with Feishu removed from the worker role', () => {
+it('keeps the revision-15 built-in defaults, with Feishu removed from the worker role', () => {
   const sha = (text: string) => createHash('sha256').update(text).digest('hex')
   const defaults = defaultPrompts()
   expect(sha(defaults.communication)).toBe('1cb14035f84d0b8f848e4e540cec123e4eca776b4d15f548fff3cff4db84b8e6')
   expect(sha(defaults.scope)).toBe('abf1de15b0f113b464e35f9f42fc9f700c4d762552ef5ef923e568a0fd781257')
   expect(sha(defaults.delivery)).toBe('4b35ed53008fc9747c320bf6530249b88ae881078e035f0d14861c42bba56848')
-  expect(sha(masterPrompt)).toBe('da992167d903d255a004b86ba496ca014b7cabbdadbe4ea0fa6a96e31289e20e')
+  expect(sha(masterPrompt)).toBe('dc67b7556055132ec782c7097acae34812729407a4afee55f19fc584298a1339')
   expect(sha(workerPrompt)).toBe('811007695544abb562903656af2db93c6cc636bdf2ca1a2b34ee2a5225dc961b')
+  expect(masterPrompt).toContain('补充信息必须插入（用户 2026-12-20 定，当日修正）')
+  expect(masterPrompt).toContain('用 queue 排队即可')
   expect(workerPrompt).not.toMatch(/feishu|飞书/i)
   expect(defaults.skills).toEqual({})
 })

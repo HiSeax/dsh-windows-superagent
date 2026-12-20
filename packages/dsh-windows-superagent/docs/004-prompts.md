@@ -1,6 +1,6 @@
 # 004 Prompts
 
-This document explains what the agents read, what a team can edit, and when changes take effect. It builds on [000 Philosophy](000-philosophy.md) through [003 Execution](003-execution.md). Prompt text is mostly written in English; the shipped revision-12 team and role prompts also carry the deployment's Chinese reporting and team-management rules.
+This document explains what the agents read, what a team can edit, and when changes take effect. It builds on [000 Philosophy](000-philosophy.md) through [003 Execution](003-execution.md). Prompt text is mostly written in English; the shipped revision-12 team sections and the revision-15 main role prompt also carry the deployment's Chinese reporting and team-management rules.
 
 ## What a team writes
 
@@ -86,6 +86,7 @@ These apply [000 Philosophy](000-philosophy.md) to the agents:
 - **A person's pause holds** across follow-ups, new Executor Sessions and restarts until a person lifts it. Automatic feedback never resumes paused work.
 - **Examples only show format.** An example sentence is not a fact the agent may claim.
 - **Route through tickets and resident teammates.** New tasks get a ticket first; resident team members take work before temporary workers, and team tools are used only on a person's explicit request.
+- **Steer live context, queue later work.** Corrections and new context for a running member are sent with `steer` so the member sees them in the current turn; follow-on work and notices that need no immediate attention use `queue`.
 
 ## Versions
 

@@ -642,7 +642,7 @@ Workers receive assignments and Inputs inline. The first message includes the ti
 
 There is no tool for dismissing an unavailable Decision, rerunning setup, refreshing Source display names, or sending an Executor-owned human follow-up to Eval. The last action is deliberately refused by `orchestrator_trigger_requeue`. Other panel actions have equivalent tools.
 
-Most fixed instructions live in `prompts/*.md`, with one sentence per line joined by `promptFile`. The two role prompts and the three team sections are read verbatim by `promptExactFile` so the shipped defaults match the deployed revision-12 text; `prompts/team/delivery-legacy.md` is a frozen migration asset. Source skills live in `skills/dsh-windows-superagent-*/SKILL.md`. Tool descriptions and fixed notices such as restart recovery notes remain in code. Assessment instructions live only in `prompts/admission.md`.
+Most fixed instructions live in `prompts/*.md`, with one sentence per line joined by `promptFile`. The two role prompts and the three team sections are read verbatim by `promptExactFile` so the shipped defaults match the deployed revision-12 team sections and revision-15 role text; `prompts/team/delivery-legacy.md` is a frozen migration asset. Source skills live in `skills/dsh-windows-superagent-*/SKILL.md`. Tool descriptions and fixed notices such as restart recovery notes remain in code. Assessment instructions live only in `prompts/admission.md`.
 
 `tests/model-surface.spec.ts` checks these surfaces for drift. [004 Prompts](004-prompts.md) explains the team's editable parts.
 
