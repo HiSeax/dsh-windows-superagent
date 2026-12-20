@@ -108,6 +108,7 @@ describe('heartbeat message', () => {
     expect(text).toContain('⑥ 任务状态整理')
     expect(text).toContain('已完成 / 待推进 / 需要人类介入')
     expect(text).toContain('orchestrator_ticket_create')
+    expect(text).toContain('主动更新工单状态')
   })
   it('keeps the round silent when no project is authorized', () => {
     const text = heartbeatText(config({ projects: [] }), new Date(2026, 10, 6, 14, 30))

@@ -99,7 +99,8 @@ export function heartbeatText(config: HeartbeatConfig, now: Date): string {
       + '3. 中断的任务立即恢复（续跑或重新派单），并把恢复原因写进记录。',
     '⑥ 任务状态整理\n'
       + '1. 重新整理最近执行的任务，逐条更新状态：已完成 / 待推进 / 需要人类介入；\n'
-      + '2. 把全部内容做成工单（orchestrator_ticket_create），状态与证据写进工单，不留在会话里。',
+      + '2. 把全部内容做成工单（orchestrator_ticket_create），状态与证据写进工单，不留在会话里；\n'
+      + '3. 主动更新工单状态：实际已完成、已被替代或已失效的 failed / blocked 票及时收口，不让「待人工」堆积。',
   ].join('\n\n')
 }
 /** What one heartbeat delivery needs: its settings, whose Session receives it, the clock, the last message activity, and delivery. */
