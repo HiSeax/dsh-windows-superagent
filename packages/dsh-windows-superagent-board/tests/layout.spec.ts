@@ -97,12 +97,20 @@ describe('layout v2 CSS', () => {
     expect(css).toContain('#team.team-tree[data-layout="split"] .team-members .card {')
   })
 
-  it('makes the split lanes scroll internally when the viewport is short without horizontal overflow', () => {
-    expect(css).toContain('max-height: calc(100vh - 460px);')
-    expect(css).toContain('overflow-y: auto;')
-    expect(css).toContain('overflow-x: hidden;')
-    expect(css).toContain('overscroll-behavior: contain;')
-    // The running halo stays inside the card box so a scrollable lane never gains 5.6px of overflow.
+  it('grows split lanes naturally instead of scrolling inside the team area', () => {
+    const laneRule = /#team\.team-tree\[data-layout="split"\] \.team-members \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(laneRule).toContain('width: 100%;')
+    expect(laneRule).toContain('overflow: visible;')
+    expect(laneRule).not.toContain('max-height')
+    expect(laneRule).not.toContain('overflow-y: auto')
+    expect(laneRule).not.toContain('overflow-y: scroll')
+    // No inner scrollbar rule survives anywhere in the team area.
+    expect(css).not.toContain('max-height: calc(100vh - 460px);')
+    expect(css).not.toContain('overflow-y: auto;')
+    expect(css).not.toContain('overflow-y: scroll;')
+    expect(css).not.toContain('scrollbar-width: thin;')
+    expect(css).not.toContain('overscroll-behavior: contain;')
+    // The running halo stays inside the card box so a lane never widens by the 5.6px glow.
     expect(css).toContain('#team.team-tree[data-layout="split"] .team-members .card.is-running::after { inset: 0; }')
   })
 
@@ -119,7 +127,11 @@ describe('layout v2 CSS', () => {
     expect(css).toContain('--lane-gap: clamp(24px, 4.8vw, 44px);')
     expect(css).toContain('--member-card-w: 180px;')
     expect(css).toContain('--lead-card-w: 180px;')
-    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\]\[data-density="compact"\] \.team-members \{[\s\S]*?overflow-y: visible;/)
+    const compactLane = /#team\.team-tree\[data-layout="split"\]\[data-density="compact"\] \.team-members \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(compactLane).toContain('width: 100%;')
+    expect(compactLane).toContain('padding: 0;')
+    expect(compactLane).not.toContain('overflow')
+    expect(compactLane).not.toContain('max-height')
   })
 
   it('fits split lanes inside the team box by shrinking flexible tracks instead of overflowing', () => {
@@ -146,18 +158,20 @@ describe('layout v2 CSS', () => {
     expect(css).toContain('stroke-linejoin: round;')
   })
 
-  it('hugs temporary workers under the lead inside the member-card band', () => {
+  it('hugs temporary workers under the lead without an inner scrollbar', () => {
     expect(css).toContain('grid-template-rows: auto;')
     expect(css).not.toContain('grid-template-rows: auto auto;')
-    // The lead column fills the member row, centres lead + workers as one stack, and sizes itself from the
-    // lanes (size containment), so a long worker list can never push the row taller than the member cards.
-    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \.team-lead \{[^}]*grid-column: 2;[^}]*grid-row: 1;[^}]*align-self: stretch;[^}]*justify-content: center;[^}]*contain: size;[^}]*\}/)
+    // The lead column fills the member row and centres lead + workers as one stack. It has no size containment,
+    // so a tall worker stack grows the row instead of scrolling inside the member band.
+    expect(css).toMatch(/#team\.team-tree\[data-layout="split"\] \.team-lead \{[^}]*grid-column: 2;[^}]*grid-row: 1;[^}]*align-self: stretch;[^}]*justify-content: center;[^}]*\}/)
+    expect(css).not.toContain('contain: size;')
     expect(css).toContain('#team.team-tree[data-layout="split"] .team-lead .card {\n  width: 100%;\n  min-height: 96px;\n  flex: none;\n}')
     const workers = /#team\.team-tree\[data-layout="split"\] \.temporary-workers \{([^}]*)\}/.exec(css)?.[1] ?? ''
     expect(workers).toContain('margin-top: 10px;')
-    expect(workers).toContain('flex: 0 1 auto;')
-    expect(workers).toContain('min-height: 0;')
-    expect(workers).toContain('overflow-y: auto;')
+    expect(workers).toContain('flex: none;')
+    expect(workers).not.toContain('overflow-y: auto;')
+    expect(workers).not.toContain('overflow-x: hidden;')
+    expect(workers).not.toContain('max-height')
     expect(workers).not.toContain('grid-row: 2;')
     expect(css).toContain('#team.team-tree[data-layout="split"][data-density="compact"] .temporary-workers {\n  width: 100%;\n  gap: 8px;\n  margin-top: 8px;\n}')
   })

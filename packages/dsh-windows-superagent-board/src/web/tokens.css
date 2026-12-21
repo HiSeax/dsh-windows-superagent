@@ -174,7 +174,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px; }
 .summary { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .board-actions { display: flex; align-items: center; gap: 12px; flex: none; }
 #updated { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Refresh: two blue whales circle inside a round button — slow at rest, faster on hover and while refreshing. */
+/* Refresh: two blue whales chase each other around a circle — no badge border or fill, slow at rest,
+   faster on hover and while refreshing. */
 #refresh {
   position: relative;
   display: inline-flex;
@@ -185,28 +186,20 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px; }
   height: 38px;
   padding: 0;
   overflow: hidden;
-  border: 1px solid #bcd7fb;
+  border: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #ffffff 0%, #eef5ff 70%, #e2efff 100%);
-  box-shadow: 0 1px 2px rgba(26, 115, 232, .12), 0 4px 10px rgba(26, 115, 232, .10);
+  background: transparent;
+  box-shadow: none;
   font: inherit;
   cursor: pointer;
-  transition: border-color .16s ease, box-shadow .16s ease, transform .12s ease;
+  transition: transform .12s ease;
   --whale-spin: 8s;
 }
-#refresh:hover:not(:disabled) {
-  border-color: #1a73e8;
-  box-shadow: 0 2px 4px rgba(26, 115, 232, .16), 0 6px 14px rgba(26, 115, 232, .18);
-  --whale-spin: 2.8s;
-}
+#refresh:hover:not(:disabled) { --whale-spin: 2.8s; }
 #refresh:active:not(:disabled) { transform: scale(.94); }
 #refresh:focus-visible { outline: 2px solid #9fc7ef; outline-offset: 2px; }
 #refresh:disabled { cursor: default; opacity: .85; }
-#refresh.is-busy {
-  border-color: #1a73e8;
-  box-shadow: 0 0 0 3px rgba(26, 115, 232, .12), 0 3px 10px rgba(26, 115, 232, .18);
-  --whale-spin: .9s;
-}
+#refresh.is-busy { --whale-spin: .9s; }
 #refresh .refresh-whales {
   display: block;
   width: 30px;
@@ -981,9 +974,8 @@ section { margin-bottom: 24px; }
   padding-right: 24px;
 }
 #team.team-tree[data-layout="split"] .team-members-left { grid-column: 1; grid-row: 1; }
-/* The lead column spans the member row and centres lead + temporary workers as one stack. Size containment
-   keeps that stack from inflating the grid row: the member lanes decide the row height, so the stack's
-   bottom can never drop below the member cards. */
+/* The lead column centres lead + temporary workers between the member lanes. It has no size containment,
+   so a tall worker stack grows the grid row naturally instead of clipping or scrolling inside the band. */
 #team.team-tree[data-layout="split"] .team-lead {
   grid-column: 2;
   grid-row: 1;
@@ -993,20 +985,13 @@ section { margin-bottom: 24px; }
   gap: 0;
   width: 100%;
   min-height: 0;
-  contain: size;
 }
 #team.team-tree[data-layout="split"] .team-members-right { grid-column: 3; grid-row: 1; }
-/* Temporary workers hug the lead from below, inside the lead column; a long list shrinks and scrolls
-   inside the member-card band instead of pushing past the member cards. */
+/* Temporary workers hug the lead from below; the team section expands with the page, never an inner scrollbar. */
 #team.team-tree[data-layout="split"] .temporary-workers {
   width: min(160px, 100%);
   margin-top: 10px;
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  flex: none;
 }
 #team.team-tree[data-layout="split"][data-density="medium"] {
   --member-card-w: 202px;
@@ -1015,15 +1000,12 @@ section { margin-bottom: 24px; }
   --member-gap: 8px;
   column-gap: clamp(32px, 3vw, 48px);
 }
+/* Member lanes grow with their cards: no max-height and no internal scrolling. */
 #team.team-tree[data-layout="split"] .team-members {
   width: 100%;
   padding: 0 2px 0 0;
   gap: var(--member-gap);
-  max-height: calc(100vh - 460px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  overflow: visible;
 }
 #team.team-tree[data-layout="split"] .team-members .card {
   width: 100%;
@@ -1031,7 +1013,7 @@ section { margin-bottom: 24px; }
   padding: 5px 9px;
   gap: 2px;
 }
-/* Keep the running halo inside the card box: a scrollable lane must not grow by the 5.6px glow. */
+/* Keep the running halo inside the card box so a lane never widens by the 5.6px glow. */
 #team.team-tree[data-layout="split"] .team-members .card.is-running::after { inset: 0; }
 #team.team-tree[data-layout="split"] .team-lead { flex: none; width: 100%; }
 #team.team-tree[data-layout="split"] .team-lead .card {
@@ -1088,9 +1070,6 @@ section { margin-bottom: 24px; }
 }
 #team.team-tree[data-layout="split"][data-density="compact"] .team-members {
   width: 100%;
-  max-height: none;
-  overflow-x: hidden;
-  overflow-y: visible;
   padding: 0;
 }
 #team.team-tree[data-layout="split"][data-density="compact"] .team-members .card {
