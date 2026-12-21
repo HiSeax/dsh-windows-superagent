@@ -454,9 +454,32 @@ describe('weixin bot media', () => {
     expect(reports[WEIXIN_UPLOAD]).toMatchObject({ state: 'error' })
     expect(String(reports[WEIXIN_UPLOAD]!.detail)).toContain('Could not upload')
     expect(String(reports[WEIXIN_UPLOAD]!.detail)).toContain('HTTP 403')
-    // The send stage never ran; its entry says which stage failed instead of blaming the 24-hour window alone.
+    // The send stage never ran; its entry says which stage failed instead of blaming the push window alone.
     expect(reports[WEIXIN_SEND]).toMatchObject({ state: 'error' })
     expect(String(reports[WEIXIN_SEND]!.detail)).toContain('(upload)')
+  })
+  it('defers an image sendMessage rejected with ret=-2 errcode=0 prepare failed as a closed push window', async () => {
+    const directory = directoryOf(); saveLogin(directory)
+    const file = join(directory, 'plot.jpg')
+    writeFileSync(file, jpeg(24))
+    const reports: Record<string, Health> = {}
+    const { context, state } = host(directory, reports)
+    state.set(KV.weixin.context('wxid_alice'), 'ctx-1')
+    const media = cdn(() => ({ status: 200, headers: { 'x-encrypted-param': 'dl-param' }, body: Buffer.alloc(0) }))
+    const { fetcher } = transport(call => call.url.includes('/ilink/bot/getuploadurl')
+      ? { body: { ret: 0, upload_param: 'upload-param' } } : { body: { ret: -2, errcode: 0, errmsg: 'prepare failed' } })
+    const bot = botOf(fetcher, { cdn: media.cdn })
+    bot.attach(context); expect(bot.connect()).toBe(true)
+    const error = await bot.send({ ...reply('image-window-closed'), text: '', attachments: [{ path: file }] })
+      .catch((thrown: unknown) => thrown)
+    expect(error).toMatchObject({ name: 'RetryLater', retryAfterMs: 30 * 60_000 })
+    expect(state.get(KV.weixin.window('wxid_alice'))).toMatchObject({ deferrals: 1 })
+    expect(reports[WEIXIN_SEND]).toMatchObject({ state: 'error' })
+    const detail = String(reports[WEIXIN_SEND]!.detail)
+    expect(detail).toContain('(send)')
+    expect(detail).toContain('plot.jpg')
+    expect(detail).toContain('Push window closed')
+    expect(detail).not.toContain('24 hours')
   })
   it('reports a sendMessage failure as the send stage after the upload succeeded', async () => {
     const directory = directoryOf(); saveLogin(directory)

@@ -41,6 +41,15 @@ export class WeixinApiError extends Error {
  */
 export const isAuthError = (error: unknown): boolean => error instanceof WeixinApiError && (error.ret === -14 || error.errcode === -14)
 
+/**
+ * Whether a failure means the bot's proactive push window is closed: iLink answers `ret=-2 errcode=0 prepare failed`
+ * once the window that follows the person's last message has shut (measured roughly an hour, with one inbound message
+ * buying only a short burst; see docs/006-deployment.md). 推定，未验证: the protocol names no distinct code for the
+ * window, so this is matched on the exact business answer the closed window produced in that incident.
+ */
+export const isPushWindowClosed = (error: unknown): boolean => error instanceof WeixinApiError
+  && error.ret === -2 && error.errcode === 0 && /\bprepare\s+failed\b/i.test(error.errmsg)
+
 /** The headers of one business POST; `X-WECHAT-UIN` is fresh per request, as the references generate it. */
 function headers(token?: string): Record<string, string> {
   return { 'Content-Type': 'application/json', AuthorizationType: 'ilink_bot_token',

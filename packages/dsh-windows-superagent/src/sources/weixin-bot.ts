@@ -7,10 +7,12 @@
  * (refresh limits, backoff, retry windows) is marked "推定，未验证" where it matters.
  *
  * Two hard rules of this Source, both from the references:
- * - iLink lets the bot push a message only within 24 hours of the person's last inbound message. A deferred reply may
- *   therefore be rejected; the rejection is reported on the `weixin-send` health entry with the instruction to have the
- *   person message the bot again, never dropped silently. (The protocol documents no distinct error code for the window,
- *   so any non-zero business failure of a send is reported with that hint; 推定，未验证.)
+ * - iLink only lets the bot push while the window after the person's last inbound message is open. The documented
+ *   24-hour window is not what the deployment measured: it shuts about an hour after that message, and one inbound
+ *   message buys only a short burst (about 10 pushes in 2.5 minutes; docs/006-deployment.md). Once it is shut,
+ *   `sendMessage` answers `ret=-2 errcode=0 prepare failed`; the Source classifies that exact reply as a closed
+ *   window, keeps the reply queued with a 30–60 minute backoff, and retries at once on the person's next message.
+ *   A different rejection is reported with its stage on `weixin-send` rather than dropped silently.
  * - `ret`/`errcode` `-14` means the bot token is stale: stop business calls and run one controlled QR login, not a tight
  *   retry loop. A failed login is left for a restart instead of issuing QR codes nobody scans.
  */
@@ -19,8 +21,8 @@ import { basename, dirname, isAbsolute, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { OutboundAttachment, OutboundMessage } from '../core/index.ts'
 import { KV } from '../kv.ts'
-import { health, type SourceContext } from './host.ts'
-import { DEFAULT_BASE_URL, WeixinApi, fetchQrCode, isAuthError, pollQrStatus, type Fetcher, type QrStatus } from './weixin-api.ts'
+import { health, RetryLater, type SourceContext } from './host.ts'
+import { DEFAULT_BASE_URL, WeixinApi, fetchQrCode, isAuthError, isPushWindowClosed, pollQrStatus, type Fetcher, type QrStatus } from './weixin-api.ts'
 import type { WeixinConfig } from './weixin-config.ts'
 import { loginQr, type LoginQrFiles } from './weixin-qr.ts'
 import { downloadMedia, isImageMime, mediaDirectory, mediaFailureText, mediaReport, mediaUrlLabel, nodeCdnTransport, sniffImage,
@@ -31,7 +33,7 @@ import { SOURCE, WeixinMessageSchema, inboundImages, weixinTrigger, type WeixinM
 export const WEIXIN_LOGIN = 'weixin'
 /** Health of the `getUpdates` long poll. */
 export const WEIXIN_POLL = 'weixin-poll'
-/** Health of the sendMessage stage of replies, including the 24-hour send window. */
+/** Health of the sendMessage stage of replies, including the closed push window. */
 export const WEIXIN_SEND = 'weixin-send'
 /** Health of the outgoing-image upload stage: an image is encrypted and POSTed to the WeChat CDN before any sendMessage. */
 export const WEIXIN_UPLOAD = 'weixin-upload'
@@ -54,6 +56,11 @@ const POLL_RETRY_MS = 2_000
 const POLL_BACKOFF_MS = 30_000
 /** How long a disabled or unconfigured Source waits before re-reading its settings. */
 const IDLE_MS = 30_000
+/** First retry delay after iLink rejects a push because the window is shut; each further deferral doubles up to 60 minutes. */
+export const WINDOW_CLOSED_RETRY_MS = 30 * 60_000
+export const WINDOW_CLOSED_MAX_RETRY_MS = 60 * 60_000
+/** The measured window, not the unverified 24-hour claim; every send health detail uses the same wording. */
+const WINDOW_FACT = 'iLink shuts the push window about an hour after the person\'s last message, and one inbound message buys only a short burst (about 10 pushes within 2.5 minutes)'
 /** The saved login of one confirmed scan, in the credentials file. */
 export interface WeixinCredentials { token: string; baseUrl: string; botId: string; userId?: string }
 /** Replaceable integrations, so tests drive the whole runtime without a network or a real clock. */
@@ -182,7 +189,8 @@ export class WeixinBot {
   /**
    * Sends one reply into a direct chat once per OutboundMessage id. `client_id` carries the same derived id on a retry
    * (推定，未验证 whether iLink deduplicates it), and the delivered-id records in `KV.weixin.sent` make a local retry a
-   * no-op regardless. A stale token re-reports the login state; any other business failure reports the 24-hour window.
+   * no-op regardless. A stale token re-reports the login state; `ret=-2 errcode=0 prepare failed` means the measured
+   * push window is shut, so the reply is deferred (not counted as a failed send) and wakes on the next inbound message.
    * @throws when the reply could not be delivered; Outbox retries, and the health entry names why.
    */
   async send(message: OutboundMessage): Promise<'sent' | 'gone'> {
@@ -203,6 +211,7 @@ export class WeixinBot {
       throw new Error('The Weixin bot is not logged in; scan the QR code shown on the Source card')
     }
     const api = this.api!
+    const inboundAt = context.state.get(KV.weixin.inbound(userId))
     const chunks = chunkText(text)
     for (const [index, chunk] of chunks.entries()) {
       const replyId = chunks.length === 1 ? message.id : `${message.id}#${index}`
@@ -213,6 +222,7 @@ export class WeixinBot {
         if (isAuthError(error)) {
           context.report(WEIXIN_LOGIN, { state: 'error', at: this.stamp(), detail: 'The bot token is stale; scan the QR code again' })
         }
+        if (isPushWindowClosed(error)) throw this.closedWindow(userId, 'text', error, inboundAt)
         this.failSend('text', describe(error))
         throw error
       }
@@ -224,7 +234,7 @@ export class WeixinBot {
       if (context.state.get(KV.weixin.sent(replyId))) continue
       try {
         // client_id stays a short, opaque, retry-stable token: no `@`/`#` from the message id, and well under a uuid's length.
-        await this.sendImage(api, userId, contextToken, attachment, `dsh-windows-superagent-img-${index}-${message.id}`, message.id)
+        await this.sendImage(api, userId, contextToken, attachment, `dsh-windows-superagent-img-${index}-${message.id}`, message.id, inboundAt)
       } catch (error) {
         if (isAuthError(error)) {
           context.report(WEIXIN_LOGIN, { state: 'error', at: this.stamp(), detail: 'The bot token is stale; scan the QR code again' })
@@ -233,6 +243,7 @@ export class WeixinBot {
       }
       context.state.set(KV.weixin.sent(replyId), true)
     }
+    context.state.set(KV.weixin.window(userId), undefined)
     context.report(WEIXIN_SEND, { state: 'ready', at: this.stamp(), detail: 'The last reply was delivered' })
     return 'sent'
   }
@@ -242,7 +253,7 @@ export class WeixinBot {
    * both the health entry and the warning line, so a receipt stuck at `pending` says how far the image got.
    */
   private async sendImage(api: WeixinApi, userId: string, contextToken: string, attachment: OutboundAttachment,
-    clientId: string, messageId: string): Promise<void> {
+    clientId: string, messageId: string, inboundAt: string | undefined): Promise<void> {
     const name = basename(attachment.path)
     let data: Buffer
     try {
@@ -271,8 +282,9 @@ export class WeixinBot {
       await api.sendImage(userId, contextToken, clientId, { encryptQueryParam: upload.encryptQueryParam,
         aesKeyBase64: upload.aesKeyBase64, ciphertextSize: upload.ciphertextSize })
     } catch (error) {
-      this.failSend('send', `${name}: ${describe(error)}`)
       this.log(`image send failed message=${messageId} file=${name} clientId=${clientId} reason=${describe(error)}`)
+      if (isPushWindowClosed(error)) throw this.closedWindow(userId, 'send', error, inboundAt, name)
+      this.failSend('send', `${name}: ${describe(error)}`)
       throw error
     }
     this.log(`image send ok message=${messageId} file=${name} clientId=${clientId}`)
@@ -292,7 +304,28 @@ export class WeixinBot {
   }
   private failSend(stage: SendStage, detail: string): void {
     this.context?.report(WEIXIN_SEND, { state: 'error', at: this.stamp(),
-      detail: `Could not send the reply (${stage}): ${detail}. iLink lets the bot push only within 24 hours of the person's last message, so they must send the bot another message to reopen the window.` })
+      detail: `Could not send the reply (${stage}): ${detail}. iLink pushes only while the window after the person's last message is open (${WINDOW_FACT}); the reply stays queued for retry.` })
+  }
+  /**
+   * Handles the exact `ret=-2 errcode=0 prepare failed` rejection: iLink has shut the push window for this sender.
+   * The deferral grows from 30 to 60 minutes while the window stays shut, and is recorded per sender so a new inbound
+   * message can clear it and wake the queue. A new inbound that arrived during the send means the window just reopened,
+   * so that attempt is retried at once instead of starting a fresh 30-minute backoff.
+   * @returns the `RetryLater` for the caller to throw; the Outbox keeps the reply queued and honours its delay.
+   */
+  private closedWindow(userId: string, stage: SendStage, error: unknown, inboundAt: string | undefined, file?: string): RetryLater {
+    const context = this.ctx()
+    const reopened = inboundAt !== context.state.get(KV.weixin.inbound(userId))
+    const previous = context.state.get(KV.weixin.window(userId))
+    const deferrals = (previous?.deferrals ?? 0) + 1
+    const delay = reopened ? 0 : Math.min(WINDOW_CLOSED_MAX_RETRY_MS, WINDOW_CLOSED_RETRY_MS * 2 ** (deferrals - 1))
+    if (reopened) context.state.set(KV.weixin.window(userId), undefined)
+    else context.state.set(KV.weixin.window(userId), { closedAt: this.stamp(), deferrals })
+    const retryText = reopened ? 'A new inbound message reopened the window during the send, so the reply retries immediately'
+      : `The reply stays queued and retries in ${Math.round(delay / 60_000)} minutes (at ${new Date(this.clock() + delay).toISOString()}); it retries at once when the person messages the bot again`
+    const detail = `Could not send the reply (${stage}): ${file ? `${file}: ` : ''}${describe(error)}. Push window closed: ${WINDOW_FACT}. ${retryText}.`
+    context.report(WEIXIN_SEND, { state: 'error', at: this.stamp(), detail })
+    return new RetryLater(detail, delay)
   }
   private stamp(): string { return new Date(this.clock()).toISOString() }
   private reportLogin(state: 'starting' | 'ready' | 'paused' | 'error', detail: string): void {
@@ -434,6 +467,14 @@ export class WeixinBot {
     if (!message.from_user_id) return
     if (message.context_token) context.state.set(KV.weixin.context(message.from_user_id), message.context_token)
     context.state.set(KV.weixin.inbound(message.from_user_id), this.stamp())
+    // A person's message is what reopens the measured push window: clear the closed state and wake every queued reply to
+    // them at once, rather than letting the old 30–60 minute backoff delay a reply the window can now carry.
+    if (context.state.get(KV.weixin.window(message.from_user_id))) {
+      context.state.set(KV.weixin.window(message.from_user_id), undefined)
+      context.report(WEIXIN_SEND, { state: 'ready', at: this.stamp(),
+        detail: 'The push window reopened with the person\'s new message; queued replies retry now' })
+    }
+    context.retryReplies?.({ source: SOURCE, address: { userId: message.from_user_id } })
     const images = await this.acceptImages(message)
     const trigger = weixinTrigger(message, this.clock, images.media, images.failures)
     if (!trigger) return

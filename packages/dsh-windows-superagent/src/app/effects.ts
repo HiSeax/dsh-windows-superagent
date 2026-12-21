@@ -1,8 +1,12 @@
 /**
  * Signals that an effect cannot run right now, such as when processing is paused or all worker slots are full.
- * Effects reschedules the row after the initial retry delay without incrementing its failure count, and DshExecutor throws it from launch and delivery handlers.
+ * Effects reschedules the row after `delayMs` (or the kind's initial retry delay) without incrementing its failure
+ * count, and DshExecutor throws it from launch and delivery handlers. A Channel that knows when it can be reached
+ * again passes that delay; see `RetryLater` in the Source host contract.
  */
-export class Later extends Error {}
+export class Later extends Error {
+  constructor(message?: string, readonly delayMs?: number) { super(message) }
+}
 /** Consecutive failures before an effect kind reports an error, matching the Sources poll failure threshold. */
 export const FAILURES_BEFORE_ERROR = 3
 import type { HealthBoard, HealthEntry } from '../infra/health.ts'
@@ -80,6 +84,19 @@ export class Effects {
     this.store.db.prepare('DELETE FROM effect WHERE kind = ? AND key = ?').run(kind, key)
     this.store.afterCommit(() => { this.report(kind) })
   }
+  /**
+   * Makes waiting rows of `kind` (only `keys` when given) due now and clears their failure count, so a condition that
+   * reopened a channel retries its whole queue at once instead of waiting for the old backoff. Keeps queue order.
+   */
+  wake(kind: EffectKind, keys?: readonly string[]): number {
+    const now = this.now()
+    const sql = 'UPDATE effect SET due = ?, attempts = 0, error = \'\' WHERE kind = ?'
+    const changed = keys === undefined
+      ? Number(this.store.db.prepare(sql).run(now, kind).changes)
+      : keys.reduce((count, key) => count + Number(this.store.db.prepare(`${sql} AND key = ?`).run(now, kind, key).changes), 0)
+    if (changed) { this.report(kind); this.kick() }
+    return changed
+  }
   start(): void { this.started = true; this.kick() }
   kick(): void {
     if (this.scheduled) return
@@ -136,7 +153,8 @@ export class Effects {
     // Leave running rows untouched on shutdown so they retry on the next start.
     else if (this.stopped) return
     else if (failure.error instanceof Later) {
-      this.store.db.prepare(`UPDATE effect SET due = ? WHERE ${own}`).run(this.now() + handler.retry[0], ...ownRow)
+      this.store.db.prepare(`UPDATE effect SET due = ? WHERE ${own}`)
+        .run(this.now() + (failure.error.delayMs ?? handler.retry[0]), ...ownRow)
     } else {
       const delay = Math.min(handler.retry[1], handler.retry[0] * 2 ** Math.min(row.attempts, 16))
       this.store.db.prepare(`UPDATE effect SET attempts = attempts + 1, error = ?, due = ? WHERE ${own}`)

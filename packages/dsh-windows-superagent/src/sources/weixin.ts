@@ -57,8 +57,8 @@ export function weixinKind(bot: WeixinBot): SourceKind<WeixinConfig> {
       { key: 'window', type: 'fact', label: { zh: '主动推送限制', en: 'Push limit' } },
     ],
     health: WEIXIN_HEALTH,
-    facts: () => ({ window: { zh: 'iLink 只允许在对方最后一条消息后 24 小时内主动推送；超时后必须等对方再发一条。',
-      en: 'iLink allows a push only within 24 hours of the person\'s last message; after that they must send the bot another message.' } }),
+    facts: () => ({ window: { zh: '主动推送窗口实测约 1 小时（对方最后一条消息之后），不是未验证的 24 小时说法；一条入站消息只买到一小段 burst（约 10 条、2.5 分钟内）。窗口关闭后 sendMessage 返回 ret=-2 errcode=0 prepare failed，回复留在队列里按 30–60 分钟退避重试，对方再发消息时立即重试。',
+      en: 'iLink\'s proactive push window is measured to shut about an hour after the person\'s last message, not the unverified 24 hours; one inbound message buys only a short burst (about 10 pushes within 2.5 minutes). Once it is shut, sendMessage answers ret=-2 errcode=0 prepare failed; replies stay queued with a 30–60 minute backoff and retry immediately when the person writes again.' } }),
     scope({ meta }, _config) {
       // iLink conversations are direct chats with the bot; a group message (which the bot should not receive) is not
       // listened to, because the protocol's send path has no group branch.
@@ -66,7 +66,7 @@ export function weixinKind(bot: WeixinBot): SourceKind<WeixinConfig> {
         : { listened: false, reason: 'group_not_supported' }
     },
     channel: {
-      // A direct chat stays addressable while the bot is logged in; a send after the 24-hour window reports its failure.
+      // A direct chat stays addressable while the bot is logged in; a send after the push window shut reports its stall.
       allowed: () => true,
       send: (_context, message) => bot.send(message),
       link: weixinLink,

@@ -6,8 +6,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { key, type OutboundMessage, type Trigger } from '../src/core/index.ts'
 import { KV } from '../src/kv.ts'
 import type { Health, SourceContext } from '../src/sources/host.ts'
-import type { FetchResponse, Fetcher } from '../src/sources/weixin-api.ts'
-import { WEIXIN_LOGIN, WEIXIN_POLL, WEIXIN_SEND, WeixinBot } from '../src/sources/weixin-bot.ts'
+import { isPushWindowClosed, WeixinApiError, type FetchResponse, type Fetcher } from '../src/sources/weixin-api.ts'
+import { WEIXIN_LOGIN, WEIXIN_POLL, WEIXIN_SEND, WeixinBot, WINDOW_CLOSED_MAX_RETRY_MS, WINDOW_CLOSED_RETRY_MS } from '../src/sources/weixin-bot.ts'
 import { WeixinConfigSchema, type WeixinConfig } from '../src/sources/weixin-config.ts'
 import { qrPng } from '../src/sources/weixin-qr.ts'
 import { weixinThreadContext } from '../src/sources/weixin-read.ts'
@@ -36,12 +36,14 @@ function transport(answer: (call: Call) => Answer) {
 /** A Source context over an in-memory state map and a temporary state directory. */
 function host(directory: string, config: WeixinConfig | undefined, reports: Record<string, Health>, received: Trigger[] = []) {
   const state = new Map<string, unknown>()
+  const woken: { source: string; address?: Record<string, string> }[] = []
   const context = { ready: Promise.resolve(), configured: () => true, deployment: { stateDir: directory },
     config: (id: string) => id === SOURCE ? config : undefined,
     state: { get: (name: string) => state.get(name), set: (name: string, value: unknown) => { if (value === undefined) state.delete(name); else state.set(name, value) } },
     receive: async (trigger: Trigger) => { received.push(trigger); return 'stored' as const },
+    retryReplies: (channel: { source: string; address?: Record<string, string> }) => { woken.push(channel) },
     report: (entry: string, health: Health) => { reports[entry] = health } }
-  return { context: context as unknown as SourceContext, state, received }
+  return { context: context as unknown as SourceContext, state, received, woken }
 }
 const directoryOf = () => mkdtempSync(join(tmpdir(), 'weixin-'))
 const saveLogin = (directory: string, values: Record<string, unknown> = {}) => {
@@ -120,7 +122,7 @@ describe('weixin bot', () => {
     await bot.poll(controller.signal)
     expect((JSON.parse(calls[0]!.body) as { get_updates_buf: string }).get_updates_buf).toBe('')
   })
-  it('sends a reply once per message id, then reports the 24-hour window when iLink rejects it', async () => {
+  it('sends a reply once per message id, then reports a rejected send with the measured push window', async () => {
     const directory = directoryOf(); saveLogin(directory)
     const reports: Record<string, Health> = {}
     const { context, state } = host(directory, CONFIG, reports)
@@ -139,7 +141,78 @@ describe('weixin bot', () => {
     reject = true
     await expect(bot.send(reply('reply-2'))).rejects.toThrow('sendMessage failed')
     expect(reports[WEIXIN_SEND]).toMatchObject({ state: 'error' })
-    expect(String(reports[WEIXIN_SEND]!.detail)).toContain('24 hours')
+    const detail = String(reports[WEIXIN_SEND]!.detail)
+    expect(detail).toContain('(text)')
+    expect(detail).toContain('about an hour')
+    expect(detail).toContain('short burst')
+    expect(detail).not.toContain('24 hours')
+  })
+  it('classifies ret=-2 errcode=0 prepare failed as a closed push window and backs off 30 then 60 minutes', async () => {
+    const directory = directoryOf(); saveLogin(directory)
+    const reports: Record<string, Health> = {}
+    const { context, state } = host(directory, CONFIG, reports)
+    state.set(KV.weixin.context('wxid_alice'), 'ctx-1')
+    const { calls, fetcher } = transport(() => ({ body: { ret: -2, errcode: 0, errmsg: 'prepare failed' } }))
+    const bot = botOf(fetcher)
+    bot.attach(context); expect(bot.connect()).toBe(true)
+    const first = await bot.send(reply('closed-1')).catch((error: unknown) => error)
+    expect(first).toMatchObject({ name: 'RetryLater', retryAfterMs: WINDOW_CLOSED_RETRY_MS })
+    expect(WINDOW_CLOSED_RETRY_MS).toBe(30 * 60_000)
+    expect(state.get(KV.weixin.window('wxid_alice'))).toMatchObject({ deferrals: 1 })
+    expect(reports[WEIXIN_SEND]).toMatchObject({ state: 'error' })
+    const detail = String(reports[WEIXIN_SEND]!.detail)
+    expect(detail).toContain('(text)')
+    expect(detail).toContain('Push window closed')
+    expect(detail).toContain('prepare failed')
+    expect(detail).toContain('about an hour')
+    expect(detail).toContain('short burst')
+    expect(detail).toContain('retries in 30 minutes')
+    expect(detail).not.toContain('24 hours')
+    const second = await bot.send(reply('closed-1')).catch((error: unknown) => error)
+    expect(second).toMatchObject({ retryAfterMs: WINDOW_CLOSED_MAX_RETRY_MS })
+    expect(WINDOW_CLOSED_MAX_RETRY_MS).toBe(60 * 60_000)
+    const third = await bot.send(reply('closed-1')).catch((error: unknown) => error)
+    expect(third).toMatchObject({ retryAfterMs: WINDOW_CLOSED_MAX_RETRY_MS })
+    expect(state.get(KV.weixin.window('wxid_alice'))).toMatchObject({ deferrals: 3 })
+    expect(calls).toHaveLength(3)
+  })
+  it('clears a closed window and wakes queued replies as soon as a new inbound message arrives', async () => {
+    const directory = directoryOf(); saveLogin(directory)
+    const reports: Record<string, Health> = {}
+    const { context, state, woken } = host(directory, CONFIG, reports)
+    state.set(KV.weixin.window('wxid_alice'), { closedAt: '2026-11-06T00:10:00.000Z', deferrals: 2 })
+    const controller = new AbortController()
+    let polls = 0
+    const { fetcher } = transport(() => {
+      polls += 1
+      if (polls === 2) controller.abort()
+      return { body: { ret: 0, msgs: polls === 1 ? [message()] : [], get_updates_buf: polls === 1 ? 'buf-1' : '' } }
+    })
+    const bot = botOf(fetcher)
+    bot.attach(context); expect(bot.connect()).toBe(true)
+    await bot.poll(controller.signal)
+    expect(state.get(KV.weixin.window('wxid_alice'))).toBeUndefined()
+    expect(woken).toEqual([{ source: SOURCE, address: { userId: 'wxid_alice' } }])
+    expect(reports[WEIXIN_SEND]).toMatchObject({ state: 'ready' })
+    expect(String(reports[WEIXIN_SEND]!.detail)).toContain('reopened')
+  })
+  it('retries at once when a new inbound message arrives during a send that then hits the closed window', async () => {
+    const directory = directoryOf(); saveLogin(directory)
+    const reports: Record<string, Health> = {}
+    const { context, state } = host(directory, CONFIG, reports)
+    state.set(KV.weixin.context('wxid_alice'), 'ctx-1')
+    state.set(KV.weixin.inbound('wxid_alice'), '2026-11-06T00:00:00.000Z')
+    const fetcher: Fetcher = async () => {
+      // The person writes while the send is in flight, reopening the window this attempt is about to be told is shut.
+      state.set(KV.weixin.inbound('wxid_alice'), '2026-11-06T00:30:00.000Z')
+      return { status: 200, text: async () => JSON.stringify({ ret: -2, errcode: 0, errmsg: 'prepare failed' }) }
+    }
+    const bot = botOf(fetcher)
+    bot.attach(context); expect(bot.connect()).toBe(true)
+    const error = await bot.send(reply('raced-1')).catch((thrown: unknown) => thrown)
+    expect(error).toMatchObject({ name: 'RetryLater', retryAfterMs: 0 })
+    expect(state.get(KV.weixin.window('wxid_alice'))).toBeUndefined()
+    expect(String(reports[WEIXIN_SEND]!.detail)).toContain('retries immediately')
   })
   it('retries only the chunks of a long reply that were not delivered', async () => {
     const directory = directoryOf(); saveLogin(directory)
@@ -264,6 +337,18 @@ describe('weixin login QR image', () => {
       for (let x = 0; x < width; x++) values.add(raw[y * (width + 1) + 1 + x]!)
     }
     expect([...values].sort((a, b) => a - b)).toEqual([0, 255])
+  })
+})
+
+describe('weixin push window classification', () => {
+  it('matches only ret=-2 errcode=0 prepare failed and not other business failures', () => {
+    expect(isPushWindowClosed(new WeixinApiError(-2, 0, 'prepare failed', 'sendMessage'))).toBe(true)
+    expect(isPushWindowClosed(new WeixinApiError(-2, 0, 'Prepare Failed', 'sendMessage'))).toBe(true)
+    expect(isPushWindowClosed(new WeixinApiError(-2, 0, 'something else', 'sendMessage'))).toBe(false)
+    expect(isPushWindowClosed(new WeixinApiError(-2, 5, 'prepare failed', 'sendMessage'))).toBe(false)
+    expect(isPushWindowClosed(new WeixinApiError(200_003, 0, 'outside window', 'sendMessage'))).toBe(false)
+    expect(isPushWindowClosed(new WeixinApiError(-14, -14, 'stale token', 'sendMessage'))).toBe(false)
+    expect(isPushWindowClosed(new Error('sendMessage failed: ret=-2 errcode=0 prepare failed'))).toBe(false)
   })
 })
 

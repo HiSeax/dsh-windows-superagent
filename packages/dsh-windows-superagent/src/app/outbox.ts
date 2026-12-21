@@ -2,13 +2,14 @@
 import type { OutboundMessage, Outbox as OutboxPort, ReplyStatus } from '../core/index.ts'
 import type { Commands } from '../infra/commands.ts'
 import { checkedImText } from '../infra/text.ts'
+import { RetryLater } from '../sources/host.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { FAILURES_BEFORE_ERROR, Later, type Effects } from './effects.ts'
 import type { Store } from './store.ts'
 
 export interface OutboxHost {
   readonly store: Pick<Store, 'atomic' | 'receipts'>
-  readonly effects: Pick<Effects, 'enqueue' | 'cancel' | 'handle' | 'idle'>
+  readonly effects: Pick<Effects, 'enqueue' | 'cancel' | 'handle' | 'idle' | 'wake'>
   readonly sources: Pick<SourceRegistry, 'instance' | 'channelAllowed' | 'send'>
   readonly commands: Commands
   paused(): boolean
@@ -31,6 +32,14 @@ export class Outbox implements OutboxPort {
     store.atomic(() => { if (store.receipts.add(message)) effects.enqueue('reply', message.id, {}) })
   }
   status(id: string): ReplyStatus | undefined { return this.host.store.receipts.get(id)?.status }
+  /** Makes a channel's pending replies due now, e.g. when a new inbound message reopens its send window. */
+  retry(channel: { source: string; address?: Record<string, string> }): number {
+    const ids = this.host.store.receipts.waiting()
+      .filter(receipt => receipt.channel.source === channel.source
+        && (!channel.address || Object.entries(channel.address).every(([name, value]) => receipt.channel.address[name] === value)))
+      .map(receipt => receipt.id)
+    return ids.length ? this.host.effects.wake('reply', ids) : 0
+  }
   withdraw(id: string): void {
     const { store, effects } = this.host
     store.atomic(() => { if (store.receipts.withdraw(id)) effects.cancel('reply', id) })
@@ -45,8 +54,15 @@ export class Outbox implements OutboxPort {
     if (store.receipts.behind(id, FAILURES_BEFORE_ERROR)) throw new Later('An earlier message of this ticket to this conversation waits')
     if (!sources.channelAllowed(receipt.channel)) { store.receipts.settle(receipt, 'channelIgnored'); return }
     // A permanently unreachable target (such as a recalled message or deleted Issue) settles as `channelGone` so its receipt prevents retries.
-    const result = await sources.send(receipt, commands)
-    if (result === 'waiting') throw new Later('The Source is not installed')
-    store.receipts.settle(receipt, result === 'gone' ? 'channelGone' : 'sent')
+    try {
+      const result = await sources.send(receipt, commands)
+      if (result === 'waiting') throw new Later('The Source is not installed')
+      store.receipts.settle(receipt, result === 'gone' ? 'channelGone' : 'sent')
+    } catch (error) {
+      // A Channel that knows when it can be reached again (a closed WeChat push window) defers its reply without
+      // counting an ordinary failure; the queue keeps its place and a new inbound message can wake it early.
+      if (error instanceof RetryLater) throw new Later(error.message, error.retryAfterMs)
+      throw error
+    }
   }
 }

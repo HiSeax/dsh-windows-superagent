@@ -134,6 +134,54 @@ it('lets a handler defer an effect without a failure, until a later dispatch aft
   expect(effects.pending('launch')).toBe(false)
 })
 
+it('lets Later carry an explicit delay without counting a failure, and wake makes a row due now with a fresh failure count', async () => {
+  let mode: 'closed' | 'broken' | 'ok' = 'closed'
+  const run = vi.fn(async () => {
+    if (mode === 'closed') throw new Later('push window closed', 30 * 60_000)
+    if (mode === 'broken') throw new Error('busy')
+  })
+  effects.handle('reply', run, { retry: [5000, 300_000] })
+  effects.enqueue('reply', 'k', {})
+  await effects.idle()
+  expect(run).toHaveBeenCalledOnce()
+  expect(health.reply).toMatchObject({ state: 'ready', detail: '1 waiting since 2026-09-09T00:00:00.000Z' })
+  const attempts = () => Number(store.db.prepare("SELECT attempts FROM effect WHERE kind = 'reply' AND key = 'k'").get()?.attempts ?? -1)
+  expect(attempts()).toBe(0)
+  clock += 30 * 60_000 - 1; await effects.idle()
+  expect(run).toHaveBeenCalledOnce()
+  clock += 1; await effects.idle()
+  expect(run).toHaveBeenCalledTimes(2)
+  // Three ordinary failures mark the kind in error; wake clears the count and runs the row at once.
+  mode = 'broken'
+  clock += 30 * 60_000; await effects.idle()
+  clock += 5000; await effects.idle()
+  clock += 10_000; await effects.idle()
+  expect(run).toHaveBeenCalledTimes(5)
+  expect(attempts()).toBe(3)
+  expect(health.reply).toMatchObject({ state: 'error' })
+  expect(effects.wake('reply', ['other'])).toBe(0)
+  mode = 'ok'
+  expect(effects.wake('reply', ['k'])).toBe(1)
+  expect(attempts()).toBe(0)
+  await effects.idle()
+  expect(run).toHaveBeenCalledTimes(6)
+  expect(effects.pending('reply', 'k')).toBe(false)
+  expect(health.reply).toMatchObject({ state: 'ready', detail: 'Nothing waiting' })
+})
+
+it('wakes every waiting row of a kind when wake names no keys', async () => {
+  let shut = true
+  const run = vi.fn(async () => { if (shut) throw new Later('shut', 60_000) })
+  effects.handle('reply', run, { retry: [5000, 300_000] })
+  effects.enqueue('reply', 'a', {}); effects.enqueue('reply', 'b', {})
+  await effects.idle()
+  expect(run).toHaveBeenCalledTimes(2)
+  shut = false
+  expect(effects.wake('reply')).toBe(2)
+  await effects.idle()
+  expect(effects.pending('reply')).toBe(false)
+})
+
 it('runs an ordered kind one at a time in the order queued, and holds the later effects while an earlier one fails', async () => {
   const failing = new Set(['first'])
   const run = vi.fn(async (_payload: { text: string }, key: string) => { if (failing.has(key)) throw new Error('offline') })

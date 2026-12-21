@@ -58,14 +58,17 @@ export const KV = {
    */
   /**
    * Weixin (iLink Bot): the long-poll cursor and the bot account it was read for, per-sender context tokens (iLink
-   * requires every send to echo the token of that sender's latest inbound message), reply ids already delivered, and the
-   * time of each sender's latest inbound message, which opens the 24-hour proactive-send window.
+   * requires every send to echo the token of that sender's latest inbound message), reply ids already delivered, the
+   * time of each sender's latest inbound message (which opens the measured push window, about an hour, not the
+   * documented 24 hours), and the closed-window deferrals that set the 30–60 minute retry delay.
    */
   weixin: {
     cursor: record<{ botId: string; buf: string }>('weixin-updates'),
     context: family<string, [user: string]>('weixin-context:'),
     sent: family<boolean, [reply: string]>('weixin-sent:'),
     inbound: family<string, [user: string]>('weixin-inbound:'),
+    /** Closed push window of one sender: when iLink last rejected a push and how many deferrals followed. */
+    window: family<{ closedAt: string; deferrals: number }, [user: string]>('weixin-window:'),
   },
   feishu: { chats: record<Record<string, boolean>>('feishu-chats'), history: family<string, [chat: string]>('feishu-history:'),
     topics: family<Record<string, string>, [chat: string]>('feishu-history-threads:'),

@@ -20,6 +20,17 @@ export type Health = { state: 'starting' | 'ready' | 'paused' | 'error'; detail:
 export function health(state: Health['state'], code: HealthCode, values: Record<string, string> = {}): Health {
   return { state, detail: fill(HEALTH_TEXT[code], values), code, ...Object.keys(values).length ? { values } : {} }
 }
+/**
+ * Thrown by a Channel's `send` when the target cannot be reached now but the reply must stay queued and be tried again
+ * after `retryAfterMs`, without counting as an ordinary delivery failure — for example a Weixin push window that is shut
+ * until the person writes again. The Outbox turns it into an effect deferral.
+ */
+export class RetryLater extends Error {
+  constructor(message: string, readonly retryAfterMs: number) {
+    super(message)
+    this.name = 'RetryLater'
+  }
+}
 /** One message read from a DSH Session log for a Source's Thread context. */
 export interface SessionLogMessage {
   /** The DSH message id, the one a Trigger of that message records as its own message. */
@@ -90,6 +101,8 @@ export interface SourceContext {
   }
   triggers: { get(id: string): Trigger | undefined; /** The newest Trigger on a Thread. */ latest(thread: string): Trigger | undefined }
   notify(message: OutboundMessage): void
+  /** Makes this Source's pending replies for one channel due now, such as when a closed push window reopens. */
+  retryReplies?(channel: { source: string; address?: Record<string, string> }): void
   /** Reports the state of one of this kind's declared health entries; throws for undeclared entry names. */
   report(entry: string, health: Health): void
 }
