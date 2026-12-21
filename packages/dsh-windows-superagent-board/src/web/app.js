@@ -1232,7 +1232,7 @@ async function confirmDelete() {
   }
 }
 
-/** Refresh is explicit: re-fetch the board, the roster and the aliases. */
+/** Refresh is explicit: re-fetch the board, the roster and the aliases. The button's whales circle faster while busy. */
 async function refresh() {
   if (refreshing) return
   refreshing = true
@@ -1240,7 +1240,7 @@ async function refresh() {
   if (button instanceof HTMLButtonElement) {
     button.disabled = true
     button.classList.add('is-busy')
-    button.textContent = '刷新中…'
+    button.setAttribute('aria-busy', 'true')
   }
   try {
     await load()
@@ -1251,7 +1251,7 @@ async function refresh() {
     if (button instanceof HTMLButtonElement) {
       button.disabled = false
       button.classList.remove('is-busy')
-      button.textContent = '刷新'
+      button.removeAttribute('aria-busy')
     }
   }
 }
