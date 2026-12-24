@@ -102,6 +102,14 @@ const ownerLabel = owner => {
 const actionKey = (kind, ticketId) => `${kind}:${ticketId}`
 const emptyState = (title, hint) => '<div class="empty-state"><span class="empty-mark" aria-hidden="true">◌</span><p class="empty-title">' + title + '</p>' + (hint === '' ? '' : '<p class="empty-hint">' + hint + '</p>') + '</div>'
 
+/** Stable identity of the rendered subagent strip; anything outside the three faces and their counter is not drawn. */
+function subagentSignature(row) {
+  const data = row.subagents
+  if (!data || data.running <= 0) return ''
+  const items = Array.isArray(data.items) ? data.items.slice(0, 3) : []
+  return JSON.stringify({ running: data.running, items: items.map(item => [item.id, item.label]) })
+}
+
 /**
  * Running direct child agents as at most three little characters on the card's right edge; the rest collapse
  * to +N. Each one is a small round face (eyes, cheeks, smile) so a member's helpers read as creatures rather
@@ -121,7 +129,8 @@ function subagentOrbs(row) {
   const rest = more > 0
     ? '<span class="subagent-more" title="另有 ' + more + ' 个运行中的子代理">+' + more + '</span>'
     : ''
-  return '<span class="member-subagents" aria-label="' + data.running + ' 个子代理运行中">' + dots + rest + '</span>'
+  return '<span class="member-subagents" data-signature="' + escapeHtml(subagentSignature(row)) +
+    '" aria-label="' + data.running + ' 个子代理运行中">' + dots + rest + '</span>'
 }
 
 function clearActionTimer(key) {
@@ -270,30 +279,220 @@ function memberColumns(members) {
   return { split: true, left: members.slice(0, leftCount), right: members.slice(leftCount) }
 }
 
-function renderTeam() {
-  const container = document.querySelector('#team')
-  const layout = teamLayout(container)
-  document.documentElement.dataset.layout = rootLayoutLabel(layout)
-  const signature = JSON.stringify({ roster, main, teamDown, aliases, temporaryWorkers, layout,
-    tickets: (board?.tickets ?? []).map(ticket => [ticket.id, ticket.title, ticket.state, ticket.ownerMemberId, ticket.updatedAt]) })
-  if (container.dataset.signature === signature && container.children.length > 0) return
-  container.dataset.signature = signature
-  const rows = memberRows()
-  if (rows.length === 0) {
-    // Temporary workers hang off the lead card, so a roster with only self-created tickets still draws them.
-    if (leadRow() === undefined || temporaryWorkers.length === 0) {
-      container.className = 'team-empty'
-      container.innerHTML = teamDown
-        ? emptyState('成员名册暂不可用（superagent /team 不可达）', '工单区仍可查看；名册恢复后自动刷新。')
-        : emptyState('团队暂无成员', 'superagent /team 名册为空；新增成员后自动显示。')
-      return
+function elementFromHtml(html) {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template.content.firstElementChild
+}
+
+function setAttrIfChanged(element, name, value) {
+  if (value === null || value === undefined) {
+    if (element.hasAttribute(name)) element.removeAttribute(name)
+    return
+  }
+  const text = String(value)
+  if (element.getAttribute(name) !== text) element.setAttribute(name, text)
+}
+
+function setTextIfChanged(element, text) {
+  if (element !== null && element.textContent !== text) element.textContent = text
+}
+
+/** Patch one roster card in place so its CSS animations and children survive routine data updates. */
+function syncMemberCard(card, row, isLead) {
+  const state = row.state ?? 'idle'
+  const displayName = displayNameOf(row.id, row.name)
+  const orbs = subagentOrbs(row)
+  const roleText = isLead ? '主代理' : (row.role ?? '')
+  card.classList.toggle('card-lead', isLead)
+  card.classList.toggle('is-running', state === 'working')
+  card.classList.toggle('has-subagents', orbs !== '')
+  setAttrIfChanged(card, 'data-state', state)
+  setAttrIfChanged(card, 'data-member-id', row.id)
+  setAttrIfChanged(card, 'data-session-id', row.sessionId)
+  setAttrIfChanged(card, 'title', row.ticketTitle ?? displayName)
+  if (isLead) card.removeAttribute('data-order-key')
+  else setAttrIfChanged(card, 'data-order-key', row.id)
+
+  let aura = card.querySelector(':scope > .card-aura')
+  if (aura === null) {
+    aura = document.createElement('span')
+    aura.className = 'card-aura'
+    aura.setAttribute('aria-hidden', 'true')
+    card.prepend(aura)
+  }
+  const orbSignature = subagentSignature(row)
+  const orbNode = card.querySelector(':scope > .member-subagents')
+  if (orbSignature === '') {
+    if (orbNode !== null) orbNode.remove()
+  } else if (orbNode === null || orbNode.dataset.signature !== orbSignature) {
+    const fresh = elementFromHtml(orbs)
+    if (fresh !== null && aura instanceof Element) {
+      fresh.dataset.signature = orbSignature
+      if (orbNode !== null) orbNode.replaceWith(fresh)
+      else aura.insertAdjacentElement('afterend', fresh)
     }
   }
-  const lead = leadRow() ?? rows[0]
-  const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
+
+  const head = card.querySelector(':scope > .member-head')
+  const line = card.querySelector(':scope > .member-line')
+  if (!(head instanceof HTMLElement) || !(line instanceof HTMLElement)) return false
+  const avatar = head.querySelector('.avatar')
+  if (avatar !== null) {
+    setAttrIfChanged(avatar, 'data-tone', toneOf(row.id))
+    setTextIfChanged(avatar, initialOf(displayName))
+  }
+  setTextIfChanged(head.querySelector('.member-name'), displayName)
+
+  const roleNode = card.querySelector(':scope > .member-role')
+  if (roleText === '') {
+    if (roleNode !== null) roleNode.remove()
+  } else {
+    let roleLine = roleNode
+    if (roleLine === null) {
+      roleLine = document.createElement('div')
+      roleLine.className = 'member-role'
+      card.insertBefore(roleLine, line)
+    }
+    setAttrIfChanged(roleLine, 'title', roleText)
+    setTextIfChanged(roleLine, '角色 · ' + roleText)
+  }
+
+  const sub = line.querySelector('.sub')
+  if (sub !== null) {
+    sub.classList.toggle('is-ended', row.ticketEnded === true)
+    setAttrIfChanged(sub, 'title', row.ticketTitle ?? '')
+    setTextIfChanged(sub, '当前工单 · ' + (row.ticketTitle ?? '—'))
+  }
+  const dot = line.querySelector('.member-meta .dot')
+  const chip = line.querySelector('.member-meta .state-chip')
+  if (dot !== null) setAttrIfChanged(dot, 'data-state', state)
+  if (chip !== null) {
+    setAttrIfChanged(chip, 'data-state', state)
+    setTextIfChanged(chip, statusWord(state))
+  }
+  return true
+}
+
+/** Patch one temporary-worker card without replacing its orb animation. */
+function syncTemporaryWorkerCard(card, worker, index) {
+  const label = temporaryLabel(index)
+  const title = worker.ticketTitle ?? '—'
+  setAttrIfChanged(card, 'title', label + ' · ' + title)
+  setAttrIfChanged(card, 'data-session-id', worker.sessionId)
+  setAttrIfChanged(card, 'data-member-id', 'temp:' + (worker.ticketId ?? label))
+  setTextIfChanged(card.querySelector('.temp-card-name'), label)
+  setTextIfChanged(card.querySelector('.temp-card-ticket'), title)
+  const orb = card.querySelector('.temp-orb')
+  if (orb !== null) orb.style.setProperty('--sa-delay', (index * 0.23).toFixed(2) + 's')
+}
+
+/** Move only the cards that are out of place; cards already in order are never re-inserted. */
+function syncOrderedChildren(container, desired) {
+  let cursor = container.firstElementChild
+  for (const element of desired) {
+    if (cursor === element) {
+      cursor = element.nextElementSibling
+      continue
+    }
+    container.insertBefore(element, cursor)
+  }
+}
+
+/** Reconcile a live team tree in place: keyed cards survive timestamp, density and ticket updates. */
+function syncTeamTree(container, lead, members, columns, layout, split) {
+  if (container.dataset.layout !== (split ? 'split' : 'single')) return false
+  const leadWrap = container.querySelector(':scope > .team-lead')
+  if (!(leadWrap instanceof HTMLElement)) return false
+  const leadCard = leadWrap.querySelector(':scope > .card')
+  if (!(leadCard instanceof HTMLElement) || leadCard.dataset.memberId !== String(lead.id)) return false
+  if (!syncMemberCard(leadCard, lead, true)) return false
+
+  const workers = temporaryWorkers.map((worker, index) => ({ worker, index, key: 'temp:' + (worker.ticketId ?? temporaryLabel(index)) }))
+  let workersWrap = leadWrap.querySelector(':scope > .temporary-workers')
+  if (workers.length === 0) {
+    if (workersWrap !== null) workersWrap.remove()
+  } else {
+    if (!(workersWrap instanceof HTMLElement)) {
+      workersWrap = document.createElement('div')
+      workersWrap.className = 'temporary-workers'
+      leadWrap.appendChild(workersWrap)
+    }
+    const existingWorkers = new Map(Array.from(workersWrap.querySelectorAll(':scope > .temp-card'))
+      .map(card => [card.dataset.memberId, card]))
+    const desiredWorkers = []
+    for (const { worker, index, key } of workers) {
+      let card = existingWorkers.get(key)
+      if (card === undefined) {
+        card = elementFromHtml(temporaryWorkerCard(worker, index))
+        if (!(card instanceof HTMLElement)) return false
+      } else {
+        existingWorkers.delete(key)
+        syncTemporaryWorkerCard(card, worker, index)
+      }
+      desiredWorkers.push(card)
+    }
+    for (const card of existingWorkers.values()) card.remove()
+    for (const card of desiredWorkers) if (card.parentElement !== workersWrap) workersWrap.appendChild(card)
+    syncOrderedChildren(workersWrap, desiredWorkers)
+  }
+
+  const laneNames = split ? ['members-left', 'members-right'] : ['members']
+  const laneEls = Array.from(container.querySelectorAll(':scope > .team-members'))
+  if (laneEls.length !== laneNames.length) return false
+  const lanes = new Map(laneEls.map(lane => [lane.dataset.lane, lane]))
+  if (laneNames.some(name => !lanes.has(name))) return false
+  const existingMembers = new Map()
+  for (const lane of laneEls) {
+    for (const card of lane.querySelectorAll(':scope > .card')) existingMembers.set(card.dataset.memberId, card)
+  }
+  const desiredByLane = new Map()
+  for (let index = 0; index < laneNames.length; index += 1) {
+    const name = laneNames[index]
+    const rows = split ? (name === 'members-left' ? columns.left : columns.right) : members
+    const desiredCards = []
+    for (const row of rows) {
+      const id = String(row.id)
+      let card = existingMembers.get(id)
+      if (card === undefined) {
+        card = elementFromHtml(memberCard(row, false))
+        if (!(card instanceof HTMLElement)) return false
+      } else {
+        existingMembers.delete(id)
+        if (!syncMemberCard(card, row, false)) return false
+      }
+      desiredCards.push(card)
+    }
+    desiredByLane.set(name, desiredCards)
+  }
+  for (const card of existingMembers.values()) card.remove()
+  for (const [name, desiredCards] of desiredByLane) {
+    const lane = lanes.get(name)
+    for (const card of desiredCards) if (card.parentElement !== lane) lane.appendChild(card)
+    syncOrderedChildren(lane, desiredCards)
+  }
+
+  const needsEdges = lead !== undefined && (members.length > 0 || temporaryWorkers.length > 0)
+  let svg = container.querySelector(':scope > .team-edges')
+  if (needsEdges) {
+    if (svg === null) {
+      svg = document.createElementNS(SVG_NS, 'svg')
+      svg.setAttribute('class', 'team-edges')
+      svg.setAttribute('aria-hidden', 'true')
+      container.appendChild(svg)
+    }
+  } else if (svg !== null) {
+    svg.remove()
+  }
+  container.dataset.layout = split ? 'split' : 'single'
+  container.dataset.density = layout
+  container.className = 'team-tree'
+  return true
+}
+
+/** Full construction is reserved for the first paint and rare shape changes (single↔split, lead replaced). */
+function paintTeamTree(container, lead, members, columns, layout, split) {
   const workers = temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)).join('')
-  const columns = memberColumns(members)
-  const split = columns.split
   const leadHtml = lead === undefined ? '' : `<div class="team-lead">${memberCard(lead, true)}` +
     (workers === '' ? '' : `<div class="temporary-workers">${workers}</div>`) + '</div>'
   const lane = (name, laneRows) => `<div class="team-members${name === 'members-left' ? ' team-members-left' : name === 'members-right' ? ' team-members-right' : ''}" data-lane="${name}">${laneRows.map(row => memberCard(row, false)).join('')}</div>`
@@ -305,6 +504,46 @@ function renderTeam() {
   container.dataset.density = layout
   container.innerHTML = membersHtml +
     (lead !== undefined && (members.length > 0 || temporaryWorkers.length > 0) ? '<svg class="team-edges" aria-hidden="true"></svg>' : '')
+}
+
+function renderTeam() {
+  const container = document.querySelector('#team')
+  const layout = teamLayout(container)
+  document.documentElement.dataset.layout = rootLayoutLabel(layout)
+  const rows = memberRows()
+  const mainLead = leadRow()
+  // Empty (no lead, or a lead with no helpers) is its own visual state and carries no animated team nodes.
+  if (rows.length === 0 && (mainLead === undefined || temporaryWorkers.length === 0)) {
+    const signature = JSON.stringify({ empty: teamDown ? 'down' : 'empty' })
+    if (container.dataset.signature === signature && container.classList.contains('team-empty') && container.children.length > 0) return
+    const wasTree = container.classList.contains('team-tree')
+    container.dataset.signature = signature
+    container.className = 'team-empty'
+    container.innerHTML = teamDown
+      ? emptyState('成员名册暂不可用（superagent /team 不可达）', '工单区仍可查看；名册恢复后自动刷新。')
+      : emptyState('团队暂无成员', 'superagent /team 名册为空；新增成员后自动显示。')
+    if (wasTree) stopEdgeSignals()
+    return
+  }
+  const lead = mainLead ?? rows[0]
+  const members = orderedByLane('members', rows.filter(row => row !== lead), row => row.id)
+  const columns = memberColumns(members)
+  const split = columns.split
+  // The signature covers only what the team DOM renders. Volatile transport fields (roster.lastActivityAt,
+  // generatedAt, ticket updatedAt) must not make every 3 s poll replace the cards and restart their animations.
+  const signature = JSON.stringify({
+    layout,
+    lead: lead === undefined ? '' : memberCard(lead, true),
+    left: columns.left.map(row => memberCard(row, false)),
+    right: columns.right.map(row => memberCard(row, false)),
+    workers: temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index)),
+  })
+  if (container.dataset.signature === signature && container.classList.contains('team-tree') && container.children.length > 0) return
+
+  let synced = false
+  if (container.classList.contains('team-tree')) synced = syncTeamTree(container, lead, members, columns, layout, split)
+  if (!synced) paintTeamTree(container, lead, members, columns, layout, split)
+  container.dataset.signature = signature
   requestAnimationFrame(drawEdges)
 }
 
@@ -471,10 +710,26 @@ function verticalEdgePath(x1, y1, x2, y2, bendY) {
     ' L ' + x2.toFixed(1) + ' ' + y2.toFixed(1)
 }
 
+/** Layout identity for the connector stage, read from animation-independent boxes (CSS breathing transforms excluded). */
+function edgeLayoutKey(tree, leadCard, cards, workers) {
+  const box = element => [element.offsetLeft, element.offsetTop, element.offsetWidth, element.offsetHeight]
+  const lanes = Array.from(tree.querySelectorAll(':scope > .team-members'))
+  const leadWrap = tree.querySelector(':scope > .team-lead')
+  const workersWrap = tree.querySelector(':scope > .team-lead > .temporary-workers')
+  return JSON.stringify({
+    tree: [tree.clientWidth, tree.clientHeight, tree.dataset.layout, tree.dataset.density],
+    lanes: lanes.map(lane => [lane.dataset.lane, lane.scrollLeft, lane.scrollTop, ...box(lane)]),
+    leadWrap: leadWrap === null ? null : box(leadWrap),
+    workersWrap: workersWrap === null ? null : [workersWrap.scrollLeft, workersWrap.scrollTop, ...box(workersWrap)],
+    lead: [leadCard.dataset.memberId, leadCard.dataset.state, ...box(leadCard)],
+    cards: cards.map(card => [card.dataset.memberId, card.dataset.state, ...box(card)]),
+    workers: workers.map(card => [card.dataset.memberId, ...box(card)]),
+  })
+}
+
 function drawEdges() {
-  stopEdgeSignals()
   const tree = document.querySelector('#team.team-tree')
-  if (tree === null) return
+  if (tree === null) { stopEdgeSignals(); return }
   const svg = tree.querySelector('.team-edges')
   const leadCard = tree.querySelector('.team-lead .card')
   const cards = Array.from(tree.querySelectorAll('.team-members .card'))
@@ -482,9 +737,18 @@ function drawEdges() {
   // worker card (a long list that had to shrink inside the member band) gets no edge or dot.
   const workers = Array.from(tree.querySelectorAll('.temporary-workers .temp-card')).filter(edgeCardVisible)
   if (svg === null || leadCard === null || (cards.length === 0 && workers.length === 0)) {
-    if (svg !== null) svg.innerHTML = ''
+    stopEdgeSignals()
+    if (svg !== null) {
+      if (svg.childElementCount > 0) svg.innerHTML = ''
+      delete svg.dataset.edgeLayout
+    }
     return
   }
+  // A data refresh that leaves the tree's geometry and live states untouched must not restart the edge
+  // animations or cancel in-flight 0/1 packets; only a genuine layout, scroll or state change redraws.
+  const layout = edgeLayoutKey(tree, leadCard, cards, workers)
+  if (svg.dataset.edgeLayout === layout && svg.childElementCount > 0) return
+  stopEdgeSignals()
   const box = tree.getBoundingClientRect()
   const width = tree.clientWidth
   const height = tree.clientHeight
@@ -565,6 +829,7 @@ function drawEdges() {
   cards.forEach((card, index) => {
     if (card.dataset.state === 'working') startEdgeSignals(svg, index)
   })
+  svg.dataset.edgeLayout = layout
 }
 
 window.addEventListener('resize', () => { renderTeam(); requestAnimationFrame(drawEdges) })

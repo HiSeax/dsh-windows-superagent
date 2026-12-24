@@ -309,14 +309,25 @@ async function main() {
     check(true, 'retry on a done ticket returns 409 工单已结束 inline')
 
     // Two roster polls must not rebuild the team DOM or leak intervals.
+    await evaluate(cdp, "window.__teamCards = [...document.querySelectorAll('#team .card')]; window.__teamSvg = document.querySelector('#team .team-edges')")
     BOARD.tickets[1].state = 'executing'
     BOARD.tickets[1].updatedAt = new Date().toISOString()
     // The row itself only shows the state word (执行中); the group bucket is what proves it moved.
     await waitFor(cdp, "document.querySelector('.group[data-bucket=\"active\"] .ticket-row[data-ticket-id=\"T2\"]') !== null", undefined, 7000)
     check(true, 'the 3s board poll refreshes a changed ticket state without a page reload')
+    check(await evaluate(cdp, "window.__teamCards.length === 4 && window.__teamCards.every(el => el.isConnected)"), 'a changed ticket state patches the team without replacing member cards')
+    check(await evaluate(cdp, "window.__teamSvg === document.querySelector('#team .team-edges')"), 'the team connector layer survives a ticket-state poll')
     const before = await evaluate(cdp, "document.querySelectorAll('#team .card').length")
     await delay(3800)
     check(before === 4 && (await evaluate(cdp, "document.querySelectorAll('#team .card').length")) === 4, 'the 3s roster poll keeps four cards and never duplicates them')
+
+    // A poll that only advances timestamps (lastActivityAt / ticket updatedAt) must not touch the team DOM or
+    // restart the card animation. This is the reported "board animation jumps on refresh" regression.
+    await evaluate(cdp, "window.__stableTeam = [...document.querySelectorAll('#team .card')]; window.__stableBreath = (() => { const a = document.querySelector('#team .card').getAnimations().find(a => a.animationName === 'cardBreath'); return a ? a.currentTime : null })()")
+    BOARD.tickets[0].updatedAt = new Date().toISOString()
+    await delay(3800)
+    check(await evaluate(cdp, "window.__stableTeam.length === 4 && window.__stableTeam.every(el => el.isConnected)"), 'a timestamp-only poll does not rebuild the team DOM')
+    check(await evaluate(cdp, "(() => { const card = document.querySelector('#team .card'); const a = card.getAnimations().find(a => a.animationName === 'cardBreath'); return window.__stableTeam[0] === card && window.__stableBreath !== null && a !== undefined && a.currentTime > window.__stableBreath })()"), 'the card breathing animation continues through a timestamp-only poll')
     check(await evaluate(cdp, "(() => { const card = document.querySelector('#team .card.is-running'); const halo = getComputedStyle(card, '::after'); return halo.backgroundImage.includes('conic-gradient') && halo.animationName.includes('holoSpin') && halo.animationName.includes('haloBreath') && halo.animationDuration.includes('3.2s') && halo.filter.includes('blur') && !getComputedStyle(card).animationName.includes('holoPulse') })()"), 'the running card halo follows the holo border and breathes slowly')
     check(await evaluate(cdp, "(() => { const card = document.querySelector('#team .card.is-running'); const aura = card.querySelector('.card-aura'); const style = getComputedStyle(aura); return style.backgroundImage.includes('conic-gradient') && style.animationName.includes('holoSpin') && style.animationName.includes('innerBreath') && style.filter.includes('blur') })()"), 'the same holo colours wash the inside card edge')
     check(await evaluate(cdp, "(() => { const edge = document.querySelector('.edge.edge-live'); return edge !== null && getComputedStyle(edge).stroke === 'rgb(251, 188, 5)' && document.querySelectorAll('.edge-comet').length === 0 })()"), 'running lines are solid Google yellow and the old comet is gone')
@@ -361,7 +372,8 @@ async function main() {
 
     superagentUp = false
     await evaluate(cdp, "document.querySelector('#refresh').click()")
-    await delay(1500)
+    // The banner is deliberately debounced until two consecutive degraded board polls; wait for the next 3 s tick.
+    await waitFor(cdp, "document.body.innerText.includes('数据源中断')", undefined, 8000)
     check((await evaluate(cdp, "document.body.innerText")).includes('数据源中断'), 'degraded banner appears when the ticket source is down')
     check((await evaluate(cdp, "document.querySelectorAll('#team .card').length")) === 3, 'the roster stays visible while tickets are down')
     check(await evaluate(cdp, "document.querySelectorAll('.ticket-row').length") === 2, 'stale ticket rows remain visible during degradation')

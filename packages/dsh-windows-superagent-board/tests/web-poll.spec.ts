@@ -21,6 +21,24 @@ describe('board page auto-refresh', () => {
     expect(source).toContain('container.dataset.signature === signature')
     expect(source).toContain('const signature = JSON.stringify({ ticket: ticket ?? null, actions: actionChanges, resultOpen })')
   })
+  it('keys the team render to displayed markup instead of volatile poll fields', () => {
+    // generatedAt, roster.lastActivityAt and ticket.updatedAt change on ordinary polls without changing a card.
+    expect(source).toContain("lead: lead === undefined ? '' : memberCard(lead, true)")
+    expect(source).toContain('left: columns.left.map(row => memberCard(row, false))')
+    expect(source).toContain('right: columns.right.map(row => memberCard(row, false))')
+    expect(source).toContain('workers: temporaryWorkers.map((worker, index) => temporaryWorkerCard(worker, index))')
+    expect(source).not.toContain('roster, main, teamDown, aliases, temporaryWorkers, layout')
+    expect(source).not.toContain('tickets: (board?.tickets ?? []).map(ticket => [ticket.id, ticket.title, ticket.state, ticket.ownerMemberId, ticket.updatedAt])')
+  })
+  it('patches existing team cards in place and keeps connectors unless layout or state changed', () => {
+    expect(source).toContain('function syncMemberCard')
+    expect(source).toContain('function syncTeamTree')
+    expect(source).toContain('function syncOrderedChildren')
+    expect(source).toContain('function edgeLayoutKey')
+    expect(source).toContain("const laneNames = split ? ['members-left', 'members-right'] : ['members']")
+    expect(source).toContain('const layout = edgeLayoutKey(tree, leadCard, cards, workers)')
+    expect(source).toContain('svg.dataset.edgeLayout === layout && svg.childElementCount > 0')
+  })
   it('does not render or fetch the removed workflow block', () => {
     expect(page).not.toContain('工作流')
     expect(page).not.toContain('work-note')
