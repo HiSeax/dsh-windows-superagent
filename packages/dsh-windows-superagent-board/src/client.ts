@@ -1,14 +1,14 @@
-/** Browser half: contributes the 看板 tab to better-sidebar and opens a roster teammate's Session on demand. */
+/** Browser half: contributes the 看板 panel to the DSH sidebar and opens a roster teammate's Session on demand. */
 import { createElement, useEffect, type ReactElement } from 'react'
 import { INTERNAL_SESSION_SELECTOR, wrapSessionsList, type SessionsServiceLike } from './shared/internal-sessions.ts'
 
 export const name = 'dsh-windows-superagent-board'
 
-/** `betterSidebar` hosts the tab; `uiWorkspace` opens the DSH Session a roster row names; `sessions` gets the filter. */
-export const inject = ['betterSidebar', 'uiWorkspace', 'sessions']
+/** DSH 0.4 core slots host the panel; `uiWorkspace` opens a Session, `sessions` gets the worker filter. */
+export const inject = ['slots', 'uiWorkspace', 'sessions']
 
-/** The tab id; better-sidebar rejects a duplicate id, so this stays distinct from its built-in `subagent`. */
-export const BOARD_TAB_ID = 'superagent'
+/** Sidebar/main slot id. Keep it distinct from the `superagent` management panel id. */
+export const BOARD_TAB_ID = 'superagent-board'
 
 /**
  * Sessions dsh-windows-superagent creates for ticket workers. The core Session API has no hidden/system flag (only the
@@ -27,8 +27,9 @@ function hideInternalSessionRows(): () => void {
   return () => { style.remove() }
 }
 
-interface BetterSidebarService {
-  registerTab(descriptor: Record<string, unknown>): () => void
+interface SlotsService {
+  inject(name: string, callback: () => () => void): () => void
+  register<P>(options: Record<string, unknown>, component: (props: P) => ReactElement): () => void
 }
 
 interface WorkspaceService {
@@ -36,7 +37,7 @@ interface WorkspaceService {
 }
 
 export interface BoardClientContext {
-  betterSidebar: BetterSidebarService
+  slots: SlotsService
   uiWorkspace?: WorkspaceService
   /** The client `sessions` service; the board marks its worker rows for the list filter. */
   sessions?: SessionsServiceLike
@@ -44,7 +45,7 @@ export interface BoardClientContext {
 }
 
 /**
- * The tab body: a full-height iframe. The page owns its data (the board server reads superagent's `/team` roster and
+ * The panel body: a full-height iframe. The page owns its data (the board server reads superagent's `/team` roster and
  * `board.json` with the board token), so the shell posts nothing down; it only relays the member menu's open-session.
  */
 function BoardTab({ ctx }: { ctx: BoardClientContext }): ReactElement {
@@ -66,7 +67,7 @@ function BoardTab({ ctx }: { ctx: BoardClientContext }): ReactElement {
   })
 }
 
-/** The tab icon: stacked task layers, matching the built-in Tasks tab's visual role. */
+/** Sidebar icon: stacked task layers. */
 function BoardTabIcon({ size }: { size: number }): ReactElement {
   return createElement('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
     createElement('path', { d: 'M12 3 2.5 8 12 13l9.5-5L12 3z' }),
@@ -74,26 +75,20 @@ function BoardTabIcon({ size }: { size: number }): ReactElement {
     createElement('path', { d: 'M2.5 12 12 17l9.5-5' }))
 }
 
-/** Registers the tab; better-sidebar owns the tab chrome, close button and right-dock placement. */
+/** Register the 0.4 sidebar entry and its main panel, plus the session-list cleanup. */
 export function apply(ctx: BoardClientContext): void {
   const unhide = hideInternalSessionRows()
   const unmark = wrapSessionsList(ctx.sessions)
-  const register = (): (() => void) => ctx.betterSidebar.registerTab({
-    id: BOARD_TAB_ID,
-    title: () => 'Superagent',
-    description: () => '团队任务板与后台任务',
-    icon: BoardTabIcon,
-    order: 29,
-    single: true,
-    component: () => createElement(BoardTab, { ctx }),
-  })
+  const slots = ctx.slots
+  slots.inject('main', () => slots.inject('sidebar.panellist', () => {
+    const main = slots.register({ name: 'main', key: BOARD_TAB_ID }, () => createElement(BoardTab, { ctx }))
+    const icon = slots.register({ name: 'sidebar.panellist', id: BOARD_TAB_ID, order: 29, label: '看板' }, BoardTabIcon)
+    return () => { icon(); main() }
+  }))
   if (ctx.effect === undefined) {
-    register()
-    // No effect scope to dispose with: the tab, the style rule, and the wrap stay for the page lifetime.
     void unhide
     void unmark
   } else {
-    ctx.effect(register)
     ctx.effect(() => () => {
       unmark()
       unhide()

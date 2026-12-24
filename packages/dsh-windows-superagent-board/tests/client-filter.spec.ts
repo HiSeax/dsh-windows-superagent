@@ -12,7 +12,9 @@ describe('internal worker sessions', () => {
   })
 
   it('marks worker rows for the core sidebar and search through the sessions service', () => {
-    expect(client).toContain("export const inject = ['betterSidebar', 'uiWorkspace', 'sessions']")
+    expect(client).toContain("export const inject = ['slots', 'uiWorkspace', 'sessions']")
+    expect(client).toContain("slots.inject('main'")
+    expect(client).toContain("name: 'sidebar.panellist'")
     expect(client).toContain('wrapSessionsList(ctx.sessions)')
     expect(shared).toContain("row.origin !== 'subagent'")
     expect(shared).toContain("{ ...row, origin: 'subagent' }")
