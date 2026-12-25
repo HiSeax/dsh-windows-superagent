@@ -106,6 +106,19 @@ describe('board page auto-refresh', () => {
     expect(source).toContain("fetch('board.json', { cache: 'no-store', signal: AbortSignal.timeout(20000) })")
     expect(source).toContain("fetch('team.json', { cache: 'no-store', signal: AbortSignal.timeout(20000) })")
   })
+  it('does not let the first 3 s tick supersede the initial board request', () => {
+    // A board answer takes seconds while the aggregate is busy. Starting the interval poll while the initial load is
+    // still in flight incremented boardRequest, so the first good answer was discarded and the UI sat on its placeholder.
+    expect(source).toContain('let boardPolling = true')
+    expect(source).toContain("void load().finally(() => { boardPolling = false })")
+    expect(source).toContain('async function refreshBoard()')
+    expect(source).toContain('while (boardPolling) await new Promise(resolve => setTimeout(resolve, 100))')
+  })
+  it('shows a loading state instead of claiming zero members before the first board answer', () => {
+    expect(source).toContain("const loading = !teamDown && (board === null || board.degraded !== null)")
+    expect(source).toContain("emptyState('正在载入团队…', '稍候会自动刷新。')")
+    expect(source).toContain("'正在加载团队与工单…'")
+  })
   it('keeps the temporary-worker list fresh from the board feed as a second source', () => {
     // board.json carries the same workers array as team.json, so syncing it here lets the list clear and refill
     // even while the roster poll is slow or wedged.

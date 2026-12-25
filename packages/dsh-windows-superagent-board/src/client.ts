@@ -80,11 +80,10 @@ export function apply(ctx: BoardClientContext): void {
   const unhide = hideInternalSessionRows()
   const unmark = wrapSessionsList(ctx.sessions)
   const slots = ctx.slots
-  slots.inject('main', () => slots.inject('sidebar.panellist', () => {
-    const main = slots.register({ name: 'main', key: BOARD_TAB_ID }, () => createElement(BoardTab, { ctx }))
-    const icon = slots.register({ name: 'sidebar.panellist', id: BOARD_TAB_ID, order: 29, label: '看板' }, BoardTabIcon)
-    return () => { icon(); main() }
-  }))
+  // Register both surface entry points directly with their owning slot. Nesting the launcher under `main` would let a
+  // temporary collapse of the main slot also remove the sidebar entrance; the sidebar should stay discoverable.
+  slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: BOARD_TAB_ID, order: 29, label: '看板' }, BoardTabIcon))
+  slots.inject('main', () => slots.register({ name: 'main', key: BOARD_TAB_ID }, () => createElement(BoardTab, { ctx })))
   if (ctx.effect === undefined) {
     void unhide
     void unmark

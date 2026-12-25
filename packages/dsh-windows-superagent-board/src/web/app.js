@@ -514,14 +514,17 @@ function renderTeam() {
   const mainLead = leadRow()
   // Empty (no lead, or a lead with no helpers) is its own visual state and carries no animated team nodes.
   if (rows.length === 0 && (mainLead === undefined || temporaryWorkers.length === 0)) {
-    const signature = JSON.stringify({ empty: teamDown ? 'down' : 'empty' })
+    const loading = !teamDown && (board === null || board.degraded !== null)
+    const signature = JSON.stringify({ empty: teamDown ? 'down' : loading ? 'loading' : 'empty' })
     if (container.dataset.signature === signature && container.classList.contains('team-empty') && container.children.length > 0) return
     const wasTree = container.classList.contains('team-tree')
     container.dataset.signature = signature
     container.className = 'team-empty'
     container.innerHTML = teamDown
       ? emptyState('成员名册暂不可用（superagent /team 不可达）', '工单区仍可查看；名册恢复后自动刷新。')
-      : emptyState('团队暂无成员', 'superagent /team 名册为空；新增成员后自动显示。')
+      : loading
+        ? emptyState('正在载入团队…', '稍候会自动刷新。')
+        : emptyState('团队暂无成员', 'superagent /team 名册为空；新增成员后自动显示。')
     if (wasTree) stopEdgeSignals()
     return
   }
@@ -1233,7 +1236,10 @@ function renderBanner() {
 function updateSummary() {
   const summary = document.querySelector('#summary')
   const tickets = board?.tickets ?? []
-  if (summary !== null) summary.textContent = '团队 ' + roster.length + ' 成员 · ' + tickets.length + ' 工单'
+  const ticketsPending = board === null || board.degraded !== null
+  if (summary !== null) summary.textContent = ticketsPending && roster.length === 0 && !teamDown
+    ? '正在加载团队与工单…'
+    : '团队 ' + roster.length + ' 成员 · ' + (ticketsPending ? '工单载入中…' : tickets.length + ' 工单')
 }
 
 function updateUpdated() {
@@ -1508,7 +1514,7 @@ async function refresh() {
     button.setAttribute('aria-busy', 'true')
   }
   try {
-    await load()
+    await refreshBoard()
     await loadTeam()
     await loadAliases()
   } finally {
@@ -1675,17 +1681,23 @@ document.querySelector('#refresh')?.addEventListener('click', event => {
   void refresh()
 })
 
-void load()
-void loadTeam()
-void loadAliases()
 /* board.json is polled every 3 s while visible; the /team roster keeps its own 3 s poll, hidden-aware the same way. */
 let boardPollTimer = null
-let boardPolling = false
+let boardPolling = true
 async function pollBoard() {
   if (document.hidden || boardPolling) return
+  boardPolling = true
+  try { await load() } finally { boardPolling = false }
+}
+/** A user refresh waits for any poll already in flight; overlapping loads would supersede each other. */
+async function refreshBoard() {
+  while (boardPolling) await new Promise(resolve => setTimeout(resolve, 100))
   boardPolling = true
   try { await load() } finally { boardPolling = false }
 }
 boardPollTimer = setInterval(() => { void pollBoard() }, 3000)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { void pollBoard(); void loadTeam() } })
 setInterval(() => { if (!document.hidden) void loadTeam() }, 3000)
+void load().finally(() => { boardPolling = false })
+void loadTeam()
+void loadAliases()
