@@ -4,11 +4,14 @@ import { INTERNAL_SESSION_SELECTOR, wrapSessionsList, type SessionsServiceLike }
 
 export const name = 'dsh-windows-superagent-board'
 
-/** DSH 0.4 core slots host the panel; `layout` opens it from the always-visible quick entry. */
-export const inject = ['slots', 'layout', 'uiWorkspace', 'sessions']
+/** DSH 0.4 core slots host the panel; `layout` opens it from quick entries and `sidebarRightTabs` adds the guide card. */
+export const inject = ['slots', 'layout', 'sidebarRightTabs', 'uiWorkspace', 'sessions']
 
 /** Sidebar/main slot id. Keep it distinct from the `superagent` management panel id. */
 export const BOARD_TAB_ID = 'superagent-board'
+
+/** The right-sidebar tab type; its guide card is visible even while the left sidebar is hidden or a right panel is fullscreen. */
+const BOARD_RIGHT_TAB_ID = 'dsh-windows-superagent-board/right'
 
 /**
  * Sessions dsh-windows-superagent creates for ticket workers. The core Session API has no hidden/system flag (only the
@@ -40,9 +43,14 @@ interface LayoutService {
   selectPanel(id: string): void
 }
 
+interface SidebarRightTabsService {
+  register(definition: Record<string, unknown>): () => void
+}
+
 export interface BoardClientContext {
   slots: SlotsService
   layout?: LayoutService
+  sidebarRightTabs?: SidebarRightTabsService
   uiWorkspace?: WorkspaceService
   /** The client `sessions` service; the board marks its worker rows for the list filter. */
   sessions?: SessionsServiceLike
@@ -111,11 +119,17 @@ export function apply(ctx: BoardClientContext): void {
   slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: BOARD_TAB_ID, order: 29, label: '看板' }, BoardTabIcon))
   slots.inject('main', () => slots.register({ name: 'main', key: BOARD_TAB_ID }, () => createElement(BoardTab, { ctx })))
   slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'superagent-board-quick', order: 29 }, () => createElement(BoardQuickEntry, { ctx })))
+  const disposeRightTab = ctx.sidebarRightTabs?.register({
+    id: BOARD_RIGHT_TAB_ID, kind: BOARD_TAB_ID, title: () => '看板',
+    guide: [{ id: 'board', order: 15, title: () => '看板', description: () => '查看团队任务板（成员、工单与后台任务）', icon: BoardTabIcon }],
+  })
+  slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab', key: BOARD_RIGHT_TAB_ID }, () => createElement(BoardTab, { ctx })))
   if (ctx.effect === undefined) {
     void unhide
     void unmark
   } else {
     ctx.effect(() => () => {
+      disposeRightTab?.()
       unmark()
       unhide()
     })
