@@ -12,11 +12,14 @@ describe('internal worker sessions', () => {
   })
 
   it('marks worker rows for the core sidebar and search through the sessions service', () => {
-    expect(client).toContain("export const inject = ['slots', 'uiWorkspace', 'sessions']")
+    expect(client).toContain("export const inject = ['slots', 'layout', 'uiWorkspace', 'sessions']")
     expect(client).toContain("slots.inject('main'")
     expect(client).toContain("name: 'sidebar.panellist'")
     expect(client).toContain("slots.inject('sidebar.panellist', () => slots.register(")
     expect(client).not.toContain("slots.inject('main', () => slots.inject('sidebar.panellist'")
+    expect(client).toContain("slots.inject('shell.overlay'")
+    expect(client).toContain("'aria-label': '打开看板'")
+    expect(client).toContain('ctx.layout?.selectPanel(BOARD_TAB_ID)')
     expect(client).toContain('wrapSessionsList(ctx.sessions)')
     expect(shared).toContain("row.origin !== 'subagent'")
     expect(shared).toContain("{ ...row, origin: 'subagent' }")

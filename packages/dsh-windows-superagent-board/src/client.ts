@@ -4,8 +4,8 @@ import { INTERNAL_SESSION_SELECTOR, wrapSessionsList, type SessionsServiceLike }
 
 export const name = 'dsh-windows-superagent-board'
 
-/** DSH 0.4 core slots host the panel; `uiWorkspace` opens a Session, `sessions` gets the worker filter. */
-export const inject = ['slots', 'uiWorkspace', 'sessions']
+/** DSH 0.4 core slots host the panel; `layout` opens it from the always-visible quick entry. */
+export const inject = ['slots', 'layout', 'uiWorkspace', 'sessions']
 
 /** Sidebar/main slot id. Keep it distinct from the `superagent` management panel id. */
 export const BOARD_TAB_ID = 'superagent-board'
@@ -36,8 +36,13 @@ interface WorkspaceService {
   openSession(id: string): void
 }
 
+interface LayoutService {
+  selectPanel(id: string): void
+}
+
 export interface BoardClientContext {
   slots: SlotsService
+  layout?: LayoutService
   uiWorkspace?: WorkspaceService
   /** The client `sessions` service; the board marks its worker rows for the list filter. */
   sessions?: SessionsServiceLike
@@ -75,6 +80,27 @@ function BoardTabIcon({ size }: { size: number }): ReactElement {
     createElement('path', { d: 'M2.5 12 12 17l9.5-5' }))
 }
 
+/**
+ * A launcher outside the collapsible sidebar. The sidebar (and its whole panel list) disappears in a collapsed window
+ * or a closed narrow-width drawer; this compact top-center entry keeps the board reachable in those contexts too.
+ */
+function BoardQuickEntry({ ctx }: { ctx: BoardClientContext }): ReactElement {
+  return createElement('button', {
+    type: 'button',
+    'aria-label': '打开看板',
+    title: '打开看板',
+    onClick: () => {
+      try { ctx.layout?.selectPanel(BOARD_TAB_ID) } catch { /* not registered yet; the normal sidebar entry follows the slot declaration */ }
+    },
+    style: {
+      position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', zIndex: 25, pointerEvents: 'auto',
+      height: 26, padding: '0 12px', borderRadius: 999, border: '1px solid rgba(127,127,127,.35)',
+      background: 'rgba(255,255,255,.94)', color: '#3d4350', font: 'inherit', fontSize: 12, lineHeight: '24px',
+      boxShadow: '0 2px 8px rgba(0,0,0,.12)', cursor: 'pointer',
+    },
+  }, '看板')
+}
+
 /** Register the 0.4 sidebar entry and its main panel, plus the session-list cleanup. */
 export function apply(ctx: BoardClientContext): void {
   const unhide = hideInternalSessionRows()
@@ -84,6 +110,7 @@ export function apply(ctx: BoardClientContext): void {
   // temporary collapse of the main slot also remove the sidebar entrance; the sidebar should stay discoverable.
   slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: BOARD_TAB_ID, order: 29, label: '看板' }, BoardTabIcon))
   slots.inject('main', () => slots.register({ name: 'main', key: BOARD_TAB_ID }, () => createElement(BoardTab, { ctx })))
+  slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'superagent-board-quick', order: 29 }, () => createElement(BoardQuickEntry, { ctx })))
   if (ctx.effect === undefined) {
     void unhide
     void unmark
