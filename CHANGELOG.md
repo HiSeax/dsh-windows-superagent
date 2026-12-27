@@ -3,6 +3,21 @@
 All notable changes to `dsh-windows-superagent` (formerly `dsh-superagent`) are recorded here.
 This is a research prototype; entries describe user-visible behaviour, not a stability promise.
 
+## 未发布 — 2026-12-27（DSH 0.4.0-alpha.1）
+
+**DSH 0.4 适配版：看板迁入内置侧栏并补齐加载、入口与刷新体验；微信 push window 关闭可分类重试；心跳会主动收口已失效工单。** 本段覆盖 `28a8026..cd9b7f1` 的 10 个提交。
+
+- **内置侧栏「看板」入口** — `053bffa`：board client 改用 DSH 0.4 核心 `slots` 的 `sidebar.panellist` 与 `main` 槽位注册（id `superagent-board`），不再依赖 better-sidebar；图标、主面板与 worker Session 过滤一起迁移。
+- **首开防重入与假空态修复** — `9a75e26`：首轮加载期间保持 polling 占位，避免 3 秒轮询覆盖第一次数据；加载时显示「正在加载团队与工单…」「正在载入团队…」，不再闪现 0 成员空态。侧栏入口与主面板独立注册，主面板临时收起不会连带丢掉入口。
+- **开始页 guide 卡与右栏看板页签** — `edf911e`：`sidebarRightTabs` 注册 `dsh-windows-superagent-board/right` 类型，在右栏「开始」页增加「看板」guide 卡片；点击后经 `sidebar.right.pane.tab` 在右栏直接打开看板，左栏隐藏或右栏全屏时也能进入。
+- **顶部悬浮入口：最终移除** — `f05eea5` 曾加入顶部居中的「看板」快捷按钮；`cd9b7f1` 将其完全删除，连同 `layout` inject、`BoardQuickEntry`、内联样式和对应测试一起清掉。最终保留侧栏与「开始」页入口，不保留顶部悬浮 pill。
+- **团队区刷新保持挂载** — `0d03a97`：定时刷新改为对成员卡、子代理条等做 DOM 差量更新，不再整块重建团队区，刷新轮询不会打断动画与卡片状态。
+- **看板视觉修整** — `3e134d8`：去掉团队区内部滚动条，刷新按钮的蓝鲸装饰改为透明叠放；`4a533af`：刷新按钮内两条蓝鲸绕圈旋转（纯装饰，不改变刷新行为）。
+- **微信 push window 关闭分类重试** — `10651ae`：iLink `ret=-2 errcode=0 prepare failed` 归类为 push window 关闭（官方参考为 24 小时，实测约在最后入站后 1 小时），走 `RetryLater` 保留队列并按 30→60 分钟退避；同一联系人的新入站会清除关闭状态并立即唤醒该会话的待发队列，`weixin-send` health 写明原因与下次重试。相关测试与文档同步。
+- **心跳主动收口工单** — `e526e66`：心跳提示词「⑥ 任务状态整理」新增第 3 步，要求每轮主动把实际已完成、已被替代或已失效的 failed / blocked 工单收口，避免「待人工」堆积。
+
+测试与文档同步更新：新增 refresh / web-poll 测试，更新 weixin outbox / effects 等测试与 `docs/006-deployment.md`、`docs/007-architecture.md`、微信 channel skill。适用 DSH 0.4.0-alpha.1。
+
 ## 未发布 — 2026-12-20（0.3.0 之后，本次已推送 origin/main）
 
 **把 12-19 的 superagent / board 更新、桌面看门狗会话维护脚本和当前 rev15 主控 / 成员提示词一起发布。** 逐项说明与生效条件见 [docs/RELEASE-NOTES-20261220.md](docs/RELEASE-NOTES-20261220.md)。
