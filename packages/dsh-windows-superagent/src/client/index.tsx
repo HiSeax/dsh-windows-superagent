@@ -15,6 +15,7 @@ import { App } from './app.tsx'
 import { MemoryWatch } from './memory-watch.tsx'
 import { PluginConfig, usePageForm } from './deployment.tsx'
 import { en, zh } from './locales.ts'
+import { applyBoard } from './board.ts'
 import type { T } from './text.ts'
 
 type ClientContext = Context & { sessions: ISessions }
@@ -63,4 +64,6 @@ export function apply(ctx: ClientContext): void {
   // Additive frame-wide seat: the memory prompt must not replace any shipped overlay entry.
   ctx.slots.register({ name: 'shell.overlay', id: 'superagent-memory-watch', order: 20, locale: NS },
     () => <MemoryWatch ctx={ctx} t={t} />)
+  // The board is part of this same client factory: its own distinct panel ids and optional right-sidebar tab.
+  applyBoard(ctx as unknown as Parameters<typeof applyBoard>[0])
 }

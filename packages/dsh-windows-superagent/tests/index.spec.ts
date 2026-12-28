@@ -33,15 +33,17 @@ function context() {
   const handlers = new Map<string, () => void>()
   const configure = vi.fn(() => () => {})
   const describe = vi.fn(() => [])
+  const registerRoute = vi.fn((_route: unknown) => () => {})
   const ctx = {
     on: vi.fn((name: string, handler: () => void) => { handlers.set(name, handler) }),
     inject: vi.fn((_services: string[], callback: (child: unknown) => void) => { callback({ effect: (effect: () => unknown) => effect(), settings: { configure } }) }),
     effect: vi.fn(),
     fiber: { restart: vi.fn(async () => {}) },
     get: vi.fn((name: string) => name === 'settings' ? { describe } : undefined),
+    webServer: { register: registerRoute },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   }
-  return { ctx, handlers, configure, describe }
+  return { ctx, handlers, configure, describe, registerRoute }
 }
 
 it('reads a limit DSH commits a new value of without a restart, and asks DSH to generate no settings page', async () => {
@@ -97,9 +99,11 @@ it('publishes the actual board URL to board-endpoint.json and replaces a stale e
   writeFileSync(join(directory, 'board-endpoint.json'), '{"url":"http://127.0.0.1:62161"}\n')
   const close = vi.fn(async () => {})
   boardServer.start.mockResolvedValueOnce({ url: 'http://127.0.0.1:54321', close })
-  const { ctx } = context()
+  const { ctx, registerRoute } = context()
 
   await apply(ctx as never, Config({ stateDir: directory }))
+
+  expect(registerRoute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'prefix', path: '/superagent-board', handler: expect.any(Function) }))
 
   const text = readFileSync(join(directory, 'board-endpoint.json'), 'utf8')
   expect(text).toBe('{"url":"http://127.0.0.1:54321"}\n')

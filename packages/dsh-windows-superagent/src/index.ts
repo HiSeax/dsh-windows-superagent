@@ -8,6 +8,7 @@ import { Runtime, waitForStateLock } from './app/runtime.ts'
 import { buildBoard } from './app/board.ts'
 import { boardActions } from './app/board-actions.ts'
 import { startBoardServer, type BoardHealth } from './app/board-server.ts'
+import { registerBoardPanel, type BoardPanelContext, type BoardPayload, type SubagentsReader, type TeamInput } from './app/board-panel.ts'
 import type { Ticket } from './core/model.ts'
 import { ticketStage } from './core/stage.ts'
 import { Config, machineOf, type DeploymentConfig } from './deployment.ts'
@@ -61,6 +62,25 @@ export function boardTicketState(ticket: Ticket): string {
   return stage.stage === 'working' ? 'executing' : 'new'
 }
 
+/** The board's vocabulary for a roster state; running is the same state as its working. */
+const boardTeamState = (state: string): string => state === 'running' ? 'working' : state === 'idle' || state === 'stored' ? state : 'unknown'
+
+/** Reads the runtime roster into the shape the in-process board aggregate consumes. */
+async function boardTeam(runtime: Runtime): Promise<TeamInput> {
+  const rows = await runtime.team.list()
+  const status = runtime.team.status()
+  return {
+    main: { id: 'lead', name: 'lead', role: 'lead', state: 'working' },
+    members: rows.map(row => ({
+      id: row.id, name: row.name, role: row.role, state: boardTeamState(row.state), sessionId: row.sessionId,
+      ...(row.ticketId ? { ticketId: row.ticketId } : {}),
+      ...(row.ticketTitle ? { ticketTitle: row.ticketTitle } : {}),
+      ...(row.ticketEnded ? { ticketEnded: true as const } : {}),
+    })),
+    workers: status.workers,
+  }
+}
+
 export async function apply(ctx: Context, config: DeploymentConfig): Promise<void> {
   const machine = machineOf(config)
   // The management panel provides its own settings UI, so disable DSH's auto-generated settings page.
@@ -102,6 +122,21 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
       }),
       members: roster.map(teammate => ({ id: teammate.id, name: teammate.name, role: teammate.role, state: teammate.state })),
     })
+  }
+  // The board UI is served by the same DSH web server and reads this runtime directly: one bundle, one plugin row.
+  try {
+    const disposeBoardPanel = registerBoardPanel(ctx as unknown as BoardPanelContext, {
+      stateDir: machine.stateDir,
+      team: () => boardTeam(runtime),
+      fetchBoard: async () => await snapshot() as BoardPayload,
+      action: boardActions(runtime.store, runtime.engine),
+      teamUpdate: (id, patch) => runtime.team.update(id, patch),
+      teamRemove: id => runtime.team.remove(id),
+      subagents: (ctx as unknown as { get?: (name: string) => unknown }).get?.('subagents') as SubagentsReader | undefined,
+    })
+    ctx.effect(() => () => { disposeBoardPanel() })
+  } catch (error) {
+    ctx.logger.error('dsh-windows-superagent board panel did not register: %s', String(error))
   }
   try {
     const board = await startBoardServer({

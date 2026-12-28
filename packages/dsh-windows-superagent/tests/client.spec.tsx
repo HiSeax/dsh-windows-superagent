@@ -19,7 +19,7 @@ function fixture(listed: string[]) {
     slots: { inject: (_name: string, register: () => void) => register(), register: (options: Entry['options'], component: Entry['component']) => { entries.push({ options, component }); return () => {} } },
     locale: { register: (ns: string, value: unknown) => { dictionaries[ns] = value; return () => {} }, bind: () => t },
     effect: (effect: () => unknown) => { effect() },
-    sessions: { list: { getSnapshot: () => ({ phase: 'ready', byId: Object.fromEntries(listed.map(id => [id, {}])) }) }, refresh: vi.fn(async () => {}) },
+    sessions: { list: { getSnapshot: () => ({ phase: 'ready', byId: Object.fromEntries(listed.map(id => [id, {}])) }), subscribe: () => () => {} }, refresh: vi.fn(async () => {}) },
     uiWorkspace: { openSession: vi.fn() },
     // Omit config form service so Deployment renders read-only.
     get: () => undefined,
@@ -51,13 +51,16 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 it('registers a localized main panel, sidebar entry and Plugin Manager row page, and no settings section', () => {
   const { entries, dictionaries, main, nav } = fixture([])
-  expect(entries.map(entry => entry.options.name)).toEqual(['main', 'sidebar.panellist', 'plugins.row.config', 'shell.overlay'])
+  expect(entries.map(entry => entry.options.name)).toEqual(['main', 'sidebar.panellist', 'plugins.row.config', 'shell.overlay',
+    'sidebar.panellist', 'main'])
   expect(entries[3]!.options).toMatchObject({ id: 'superagent-memory-watch', order: 20, locale: 'dshSuperagent' })
   expect(entries[2]!.options).toMatchObject({ key: 'dsh-windows-superagent#dsh-windows-superagent', locale: 'dshSuperagent' })
   expect(Object.keys(dictionaries)).toEqual(['dshSuperagent'])
   expect(main.options).toMatchObject({ key: 'superagent', locale: 'dshSuperagent' })
   expect(nav.options).toMatchObject({ id: 'superagent', order: 10, locale: 'dshSuperagent' })
   expect(nav.options.label?.()).toBe('Superagent')
+  expect(entries[4]!.options).toMatchObject({ id: 'superagent-board', order: 29, label: '看板' })
+  expect(entries[5]!.options).toMatchObject({ key: 'superagent-board' })
 })
 
 it('opens a listed Session through the workspace from the main panel', async () => {

@@ -325,6 +325,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/app/board-types.ts` | The board payload's schema version, its `TicketState` vocabulary and `toTicketState`, which maps a stored ticket state to it |
 | `src/app/board.ts` | `buildBoard`: the read-only `board.json` payload — schema version, generation time, degradation, the main agent, the team roster's teammates, and every ticket with its board state, owner, update time and 200-character summary |
 | `src/app/board-server.ts` | `startBoardServer`: the loopback board HTTP server — the Bearer-token check, the `board.json` snapshot route, the three ticket actions, and the team routes (`GET /team`, `POST /team/action`) whose returned code becomes the HTTP status |
+| `src/app/board-panel.ts` | The merged board's in-process aggregate and `/superagent-board/*` route: aliases, team/ticket views, subagent enrichment, ticket/team actions and the packaged iframe assets, served by the main DSH web server without a second plugin or listener |
 | `src/app/board-actions.ts` | `boardActions`: the action the board server injects — unknown tickets to 404, ended or refused tickets to 409, stop and retry through the Engine, and unfocus through the existing thread unsubscribe for each subscribed thread |
 | `src/app/migration.ts` | The schema 11 migration: one step from schema 10 that writes every stored record in its current shape |
 | `src/app/effects.ts` | Effects |
@@ -422,6 +423,7 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/client/markdown.ts` | The Markdown subset of reports and questions, and the bare addresses in messages, as blocks and inline parts |
 | `src/client/text.ts` | Copy by key and the wording of domain values, reasons, senders and times |
 | `src/client/memory-watch.tsx` | The optional frame-overlay memory watchdog: workspace-scoped, fail-closed refresh prompt with a snooze, never automatic |
+| `src/client/board.ts` | The merged board client: independent 看板 sidebar/main registrations, the optional right-sidebar guide tab, the iframe page and the worker-session list filter on the same loader factory |
 | `src/client/role-tools.tsx` | The role-tool settings page: two allow columns, live catalog sources, mandatory tools, and explicit memory-write authorization |
 | `src/client/marks.ts` | The marks of the states the views classify: a Ticket's or a Thread's stage, a Source's state and a Decision's outcome, each as a dot, an icon, a tone and a label |
 | `src/client/locales.ts` | All copy in both languages, and the glossary of [001 Domain model](001-domain.md) |
@@ -459,6 +461,8 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `tests/cache.spec.ts` | `TextCache` |
 | `tests/queue.spec.ts` | The Runtime's work through the effect queue, and what earlier versions stored |
 | `tests/board.spec.ts` | The board payload: schema version 1 and the ticket-state mapping; the loopback server's token check, action statuses and team routes; the action adapter's 404/409/200 mappings and unsubscribe count |
+| `tests/board-panel.spec.ts` | The merged board's aggregate and in-process route: roster/ticket merge, stale-worker filtering, page assets, board/team actions, aliases and route disposal |
+| `tests/board-client.spec.ts` | The merged board client's slot registrations, right-sidebar guide/tab, worker-session filter and its reversible sessions-list proxy |
 | `tests/team.spec.ts` | The runtime team: the persisted roster, the Session each teammate runs in, add and adopt with their rollbacks, name and brief edits, removal through the archive set, messaging, and the state a loaded, stored or subagent-running Session reports |
 | `tests/followups.spec.ts` | A person's follow-up on a Ticket's Thread: its notice to the main Session, the tools that act on it, what a burst costs; a worker's hand-back and context follow, and the main Session's note |
 | `tests/health.spec.ts` | One health entry per part, each cleared by its own next success |

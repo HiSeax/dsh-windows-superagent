@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Superagent</title>
+  <link rel="stylesheet" href="tokens.css?v=20261225a">
+</head>
+<body>
+  <main>
+    <header class="board-summary">
+      <div class="board-summary-title">
+        <h2>团队任务板</h2>
+        <span class="summary" id="summary">正在加载团队与工单…</span>
+      </div>
+      <div class="board-actions">
+        <span id="updated">更新于 --:--:--</span>
+        <button id="refresh" type="button" aria-label="刷新" title="刷新">
+          <svg class="refresh-whales" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" focusable="false">
+            <g class="whale whale-a" data-whale="a" transform="rotate(45 16 16) translate(6.2 0.7) scale(0.94)">
+              <path class="whale-body" d="M5.6 6.5 C6.3 4.2 8.9 2.5 12.1 2.4 C15.6 2.3 18.6 3.8 19.34 6.4 C19.8 8.0 18.8 9.7 16.6 10.5 C14.2 11.4 10.6 11.35 8.0 10.5 C6.8 10.1 5.8 9.4 5.2 8.5 Z"/>
+              <path class="whale-tail" d="M6.2 6.8 C4.6 6.0 3.3 4.7 2.2 3.4 C1.5 2.6 0.5 3.3 0.9 4.3 C1.4 5.6 2.3 6.6 3.3 7.2 C2.2 7.6 1.2 8.3 0.8 9.4 C0.45 10.4 1.35 11.1 2.1 10.4 C3.4 9.3 4.8 8.3 6.3 7.9 Z"/>
+              <path class="whale-belly" d="M8.0 9.6 C10.2 10.65 13.8 10.85 16.8 9.75 C14.8 10.85 11.3 11.05 8.7 10.15 C8.4 10.05 8.15 9.85 8.0 9.6 Z"/>
+              <ellipse class="whale-fin" cx="12.3" cy="10.2" rx="2.05" ry="0.72" transform="rotate(-36 12.3 10.2)"/>
+              <circle class="whale-eye" cx="16" cy="6.1" r="1"/>
+              <circle class="whale-pupil" cx="16.2" cy="6.15" r="0.45"/>
+              <circle class="whale-spout" cx="15.4" cy="1.25" r="0.45"/>
+              <circle class="whale-spout" cx="16.9" cy="0.6" r="0.55"/>
+              <circle class="whale-spout" cx="18.4" cy="1.2" r="0.42"/>
+            </g>
+            <g class="whale whale-b" data-whale="b" transform="rotate(225 16 16) translate(6.2 0.7) scale(0.94)">
+              <path class="whale-body" d="M5.6 6.5 C6.3 4.2 8.9 2.5 12.1 2.4 C15.6 2.3 18.6 3.8 19.34 6.4 C19.8 8.0 18.8 9.7 16.6 10.5 C14.2 11.4 10.6 11.35 8.0 10.5 C6.8 10.1 5.8 9.4 5.2 8.5 Z"/>
+              <path class="whale-tail" d="M6.2 6.8 C4.6 6.0 3.3 4.7 2.2 3.4 C1.5 2.6 0.5 3.3 0.9 4.3 C1.4 5.6 2.3 6.6 3.3 7.2 C2.2 7.6 1.2 8.3 0.8 9.4 C0.45 10.4 1.35 11.1 2.1 10.4 C3.4 9.3 4.8 8.3 6.3 7.9 Z"/>
+              <path class="whale-belly" d="M8.0 9.6 C10.2 10.65 13.8 10.85 16.8 9.75 C14.8 10.85 11.3 11.05 8.7 10.15 C8.4 10.05 8.15 9.85 8.0 9.6 Z"/>
+              <ellipse class="whale-fin" cx="12.3" cy="10.2" rx="2.05" ry="0.72" transform="rotate(-36 12.3 10.2)"/>
+              <circle class="whale-eye" cx="16" cy="6.1" r="1"/>
+              <circle class="whale-pupil" cx="16.2" cy="6.15" r="0.45"/>
+              <circle class="whale-spout" cx="15.4" cy="1.25" r="0.45"/>
+              <circle class="whale-spout" cx="16.9" cy="0.6" r="0.55"/>
+              <circle class="whale-spout" cx="18.4" cy="1.2" r="0.42"/>
+            </g>
+          </svg>
+          <span class="refresh-label">刷新</span>
+        </button>
+      </div>
+    </header>
+    <div id="banner" class="banner" hidden></div>
+    <section>
+      <h2>团队</h2>
+      <div id="team" class="team-grid">
+        <div class="skeleton-card"><div class="skeleton skeleton-avatar"></div><div class="skeleton skeleton-line w-40"></div><div class="skeleton skeleton-line w-70"></div></div>
+        <div class="skeleton-card"><div class="skeleton skeleton-avatar"></div><div class="skeleton skeleton-line w-60"></div><div class="skeleton skeleton-line w-40"></div></div>
+        <div class="skeleton-card"><div class="skeleton skeleton-avatar"></div><div class="skeleton skeleton-line w-50"></div><div class="skeleton skeleton-line w-40"></div></div>
+      </div>
+    </section>
+      <aside id="detail" class="detail" hidden></aside>
+    <section>
+      <h2>工单</h2>
+      <div id="tickets" class="ticket-groups">
+        <div class="skeleton-column"><div class="skeleton skeleton-line w-50"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>
+        <div class="skeleton-column"><div class="skeleton skeleton-line w-40"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>
+        <div class="skeleton-column"><div class="skeleton skeleton-line w-60"></div><div class="skeleton skeleton-row"></div></div>
+      </div>
+    </section>
+    <section>
+      <h2>后台任务</h2>
+      <div id="jobs" class="empty">暂未接入 DSH 后台任务数据</div>
+    </section>
+  </main>
+  <div id="context-menu" class="context-menu" role="menu" hidden></div>
+  <div id="rename-dialog" class="dialog-layer" hidden>
+    <form id="rename-form" class="dialog" role="dialog" aria-modal="true" aria-labelledby="rename-title">
+      <h3 id="rename-title">重命名 / 编辑成员</h3>
+      <p class="dialog-sub" id="rename-target"></p>
+      <label for="rename-name">显示名</label>
+      <input id="rename-name" name="name" maxlength="40" required autocomplete="off">
+      <label for="rename-role">角色</label>
+      <input id="rename-role" name="role" maxlength="200" autocomplete="off">
+      <label for="rename-brief">备注 brief <span class="dialog-hint">留空保留原备注</span></label>
+      <textarea id="rename-brief" name="brief" maxlength="4000" rows="2"></textarea>
+      <p id="rename-error" class="dialog-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-dialog-close="rename">取消</button>
+        <button type="submit" id="rename-save" class="primary">保存</button>
+      </div>
+    </form>
+  </div>
+  <div id="delete-dialog" class="dialog-layer" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+      <h3 id="delete-title">删除成员</h3>
+      <p class="dialog-sub" id="delete-target"></p>
+      <p class="dialog-warning">删除会归档该成员的 DSH 会话并停止它正在做的工作，superagent 名册中立即移除；此操作不可撤销。</p>
+      <p id="delete-error" class="dialog-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-dialog-close="delete">取消</button>
+        <button type="button" id="delete-confirm" class="danger">确认删除</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="app.js?v=20261225a"></script>
+</body>
+</html>
