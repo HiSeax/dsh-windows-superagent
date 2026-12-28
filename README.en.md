@@ -33,10 +33,12 @@ configuration mechanism, the UI slot API that lets a plugin add sidebar entries 
 panels, and the MCP client. DSH is a separate product and is **not** included in this
 repository.
 
-**What this repository is.** Two **third-party plugins that run on top of DSH**:
+**What this repository is.** A **third-party plugin that runs on top of DSH**, with the
+board panel bundled in the same package since 0.4.1:
 
-- `packages/dsh-windows-superagent` — the orchestration plugin;
-- `packages/dsh-windows-superagent-board` — the board panel plugin.
+- `packages/dsh-windows-superagent` — the orchestration plugin and the built-in board;
+- `packages/dsh-windows-superagent-board` — legacy standalone board from 0.4.0 and earlier
+  (do not install it with 0.4.1).
 
 It is **not a fork of DSH and does not replace DSH**. Without a DSH host it does not run.
 
@@ -63,8 +65,7 @@ no `--profile`), but the plugin itself requires 0.4.0-alpha.1. A DSH upgrade can
 - the bundle's client `inject` list if the host renames those client packages;
 - the worker preset if the preset/persona plugin ids change.
 
-After upgrading DSH, re-run `pnpm --filter dsh-windows-superagent-board smoke` and
-`pnpm --filter dsh-windows-superagent check`.
+After upgrading DSH, re-run `pnpm --filter dsh-windows-superagent check`.
 
 **Dependency boundary.** This repository **does not modify any official DSH file**. It
 attaches only through:
@@ -210,6 +211,14 @@ before `auto`; Windows + DSH 0.4+.
 orchestration; you cannot accept that worker sessions run commands as your OS user, or
 that on Windows `blockedCommands` is not enforced for workers.
 
+## What's new in 0.4.1
+
+**The board is now bundled into `dsh-windows-superagent`.** One install provides both
+Superagent and the board; 0.4.1 contains everything from v0.4.0 and the board is on by
+default. Upgrades from v0.4.0 are direct. If you previously installed the standalone
+`dsh-windows-superagent-board` package, remove it and its manual `superagent-board` row
+first. See the [0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md).
+
 ## Install
 
 Prerequisites: **DSH 0.4+** (tested on `0.4.0-alpha.1`) with the `dsh` CLI, **Node.js ≥ 22.19** (or 24+),
@@ -221,13 +230,12 @@ git clone https://github.com/HiSeax/dsh-windows-superagent.git dsh-windows-super
 cd dsh-windows-superagent-release
 pnpm install
 pnpm --filter dsh-windows-superagent check                    # typecheck + vitest + build
-pnpm --filter dsh-windows-superagent-board build
 
 # 2) create a dedicated profile
 $dsh = "C:\Users\<you>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"
 & $dsh superagent --from-default-profile web
 
-# 3) mount the orchestrator plugin into that profile
+# 3) mount the plugin (Superagent + built-in board) into that profile
 #    (this creates the node_modules junction and inserts the plugin rows)
 dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent"
 
@@ -235,10 +243,7 @@ dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent"
 #    <DSH_HOME>\profiles\superagent\cordis.patch.yml   →   config.stateDir
 #    sanitized example: examples/profiles/desktop/cordis.patch.example.yml
 
-# 5) mount the board panel the same way
-dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent-board"
-
-# 6) start, then check
+# 5) start, then check
 node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs status --profile superagent   # 0 healthy / 1 down / 2 part failed / 3 waiting for setup
 node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  --profile superagent
 ```
@@ -247,15 +252,15 @@ node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  -
 rows; it also ships the GitHub Source enabled and the Feishu / local-Session / Weixin
 Sources **disabled** — enable the ones you use in your profile.
 
-### The board panel on its own
+### The board panel (bundled since 0.4.1)
 
-```powershell
-dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent-board"
-```
-
-That inserts `- id: superagent-board / name: 'dsh-windows-superagent-board'` and links the
-package. The sidebar then shows a **Superagent** entry; the panel is served at
-`/superagent-board/`. Optionally pin its port with `DSH_SUPERAGENT_BOARD_PORT`.
+Do not install `dsh-windows-superagent-board` alongside 0.4.1. The board is part of the
+`dsh-windows-superagent` bundle and is enabled by default: the sidebar shows both
+**Superagent** and **看板** (Board), and the start page has the board guide card and the
+right-side board tab. The panel remains at `/superagent-board/`. If you previously
+installed the standalone board, remove `dsh-windows-superagent-board` and the manual
+`- id: superagent-board` row first — see the
+[0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md).
 
 ### WeChat channel (iLink bot) — how to connect (quick QR scan)
 
@@ -361,9 +366,6 @@ Session only.
 
 ```powershell
 pnpm --filter dsh-windows-superagent check
-pnpm --filter dsh-windows-superagent-board typecheck
-pnpm --filter dsh-windows-superagent-board test
-pnpm --filter dsh-windows-superagent-board smoke
 ```
 
 Some upstream tests are environment-bound on Windows (symlinks, `chmod`, the tmux-based
@@ -378,5 +380,5 @@ service-script spec) and fail there by construction — see
   **not** included here.
 - **Fabricated demo data.** All board screenshots use fictional teammates, tickets and
   projects. The WeChat screenshot is a real conversation, cropped and sanitized.
-- License: **MIT** for both packages — see [`LICENSE`](LICENSE). Third-party dependencies
+- License: **MIT** for the plugin and the legacy board package — see [`LICENSE`](LICENSE). Third-party dependencies
   carry their own licenses.

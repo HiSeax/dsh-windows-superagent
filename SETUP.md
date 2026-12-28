@@ -23,7 +23,10 @@ it with you: *“Read SETUP.md in packages/dsh-windows-superagent and set up dsh
 # 0) from the repository root
 pnpm install
 pnpm --filter dsh-windows-superagent check          # typecheck + tests + build
-pnpm --filter dsh-windows-superagent-board build
+
+# 0.4.1: the board is bundled with dsh-windows-superagent — install only that plugin.
+# If you had the legacy standalone dsh-windows-superagent-board, remove it and its
+# manual `superagent-board` row first (see docs/RELEASE-NOTES-0.4.1.md).
 
 # 1) create a dedicated profile and probe it
 $dsh = "C:\Users\<you>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"
@@ -51,7 +54,7 @@ settings UI / Source cards — see
 ## 中文速览
 
 1. 装好 **DSH 0.4+**（实测 `0.4.0-alpha.1`）、**Node ≥ 22.19**（或 24+）、**pnpm**，准备好 agent 用的 GitHub 账户（以及可选的飞书/微信通道）。
-2. 仓库根执行 `pnpm install`，再 `pnpm --filter dsh-windows-superagent check`、`pnpm --filter dsh-windows-superagent-board build`。
+2. 仓库根执行 `pnpm install`，再 `pnpm --filter dsh-windows-superagent check`（0.4.1 起看板已并入单包，不用另装旧 board 包）。
 3. 建专用 profile（`dsh superagent --from-default-profile web`），用
    `scripts\install-windows.ps1 -Profile <name>` 挂载（先 `-DryRun` 看一眼）。
 4. 编辑 `<DSH_HOME>\profiles\<name>\cordis.patch.yml` 设置 `stateDir`（示例：

@@ -8,6 +8,15 @@ dsh-windows-superagent is a proactive coding agent for one GitHub repository, pa
 
 It is also a way of working with an agent: **take as little human attention as possible, and give as much value as possible.** An agent that can act for a whole team can also waste a whole team's attention, so it acts only when asked or when a rule the team wrote allows it, and speaks only when someone must act or can use a result. [docs/000-philosophy.md](docs/000-philosophy.md) explains the principle and what it asks of the operator.
 
+## 0.4.1 — the board is bundled
+
+Since 0.4.1 the board is part of this package (`assets/board/`) and is enabled by default:
+one install provides both the Superagent entry and the 看板 (Board) entry, the board guide
+card and the right-side board tab. It contains everything from v0.4.0 and can be upgraded
+from v0.4.0 directly. If you previously installed the standalone
+`dsh-windows-superagent-board` package, remove it and its manual `superagent-board` row
+first. See the [0.4.1 release notes](../../docs/RELEASE-NOTES-0.4.1.md).
+
 ## Setup
 
 Setup has many steps, so an agent does it with you. Ask your coding agent:

@@ -12,12 +12,12 @@
 
 ## 这是什么
 
-两个跑在 [DeepSeek Harness](https://www.deepseek.com/en/harness/)（下称 DSH）之上的第三方插件：
+一个跑在 [DeepSeek Harness](https://www.deepseek.com/en/harness/)（下称 DSH）之上的第三方插件（0.4.1 起看板已并入同一包）：
 
 | 包 | 作用 |
 | --- | --- |
-| `packages/dsh-windows-superagent` | 编排插件：监听通道 → 评估请求 → 开**工单** → 派给 worker 会话 → 回原对话答复 |
-| `packages/dsh-windows-superagent-board` | 看板面板：侧栏一个 tab，看谁在干什么、哪些事卡在人这里 |
+| `packages/dsh-windows-superagent` | 编排 + 看板：监听通道 → 评估请求 → 开**工单** → 派给 worker 会话 → 回原对话答复；侧栏还有「看板」入口，看谁在干什么、哪些事卡在人这里 |
+| `packages/dsh-windows-superagent-board` | 0.4.0 及之前的独立看板旧包，仅作历史对照；0.4.1 起不要再安装 |
 
 一条消息进来，它做五件事：**Source → Eval → Ticket → Executor → Report**。
 授权范围内才动手，有结果或确实需要人时才说话。
@@ -51,16 +51,19 @@ pnpm install
 pnpm --filter dsh-windows-superagent check     # typecheck + 测试 + 构建
 
 dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent"
-dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent-board"
 
 # 必填：<DSH_HOME>\profiles\superagent\cordis.patch.yml → config.stateDir（Windows 绝对路径）
 node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs status --profile superagent  # 0 = 正常
 node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  --profile superagent
 ```
 
-> 仓库里的 board 包也已声明 `dsh.bundle` 并按 DSH 0.4 的 sidebar slots 适配；DSH 0.2.6 的旧 release 资产仅作历史版本保留。
+> 0.4.1 起看板（`assets/board/`）已合入 `dsh-windows-superagent`，**只需安装一个插件**；侧栏的「Superagent」与「看板」以及「开始」页右栏的看板 guide 卡片/页签一起提供。若之前装过旧 `dsh-windows-superagent-board`，请先按 [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md) 移除旧包和手工 `superagent-board` 入口。DSH 0.2.6 的旧 release 资产仅作历史版本保留。
 
 更多：**[SETUP.md](SETUP.md)** · 挂载示例 [`examples/profiles/desktop/cordis.patch.example.yml`](examples/profiles/desktop/cordis.patch.example.yml) · 端到端演示 [`examples/walkthrough.md`](examples/walkthrough.md)
+
+## 0.4.1 有什么新东西
+
+**看板并入 `dsh-windows-superagent` 单包**：安装一个插件同时提供 Superagent 与看板；包含 v0.4.0 的全部内容；看板默认开启，随插件启动；侧栏「Superagent」/「看板」双入口与右栏看板 guide 卡、页签、iframe、API 保留；从 v0.4.0 可直接升级（曾另装旧 board 包的 profile 需先移除旧包及手工 `superagent-board` 行）。完整说明见 [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md)。
 
 ## 0.4.0 有什么新东西
 
@@ -176,9 +179,9 @@ node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  -
 
 ```powershell
 pnpm --filter dsh-windows-superagent check          # typecheck + vitest + build
-pnpm --filter dsh-windows-superagent-board test
-pnpm --filter dsh-windows-superagent-board smoke
 ```
+
+`packages/dsh-windows-superagent-board` 是 0.4.0 及之前的独立看板旧包，仅作历史对照，0.4.1 起不再需要单独构建或安装。
 
 部分上游测试在 Windows 上按构造失败（symlink、`chmod`、tmux 型 service-script spec），原因见
 [`WINDOWS-ADAPT.md`](packages/dsh-windows-superagent/WINDOWS-ADAPT.md)。
@@ -188,4 +191,4 @@ pnpm --filter dsh-windows-superagent-board smoke
 - **研究原型**，可能有 bug，代码风格未必一致；与任何内部版本都不完全等价。
 - **非 DeepSeek 官方产品**；DSH 是另一个独立产品，不包含在本仓库。
 - 截图：看板为虚构数据；微信截图为真实对话，已裁剪脱敏。
-- 许可：两个包均为 **MIT**（见 [LICENSE](LICENSE)），第三方依赖各自持证。
+- 许可：插件与旧的 board 包均为 **MIT**（见 [LICENSE](LICENSE)），第三方依赖各自持证。

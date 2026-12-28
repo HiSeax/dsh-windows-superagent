@@ -3,6 +3,15 @@
 All notable changes to `dsh-windows-superagent` (formerly `dsh-superagent`) are recorded here.
 This is a research prototype; entries describe user-visible behaviour, not a stability promise.
 
+## 0.4.1 — 2026-12-28（DSH 0.4.0-alpha.1）
+
+**看板并入 `dsh-windows-superagent` 单包：安装一个插件，同时提供 Superagent 与看板。** 本版本以 v0.4.0 为基线，包含 v0.4.0 的全部内容；GitHub Release 资产为 `dsh-windows-superagent-0.4.1.tgz`，`engines.dsh` 仍为 `^0.4.0-alpha.1`，peer 依赖不变。
+
+- **单包双入口** — 看板的 host 路由（`/superagent-board/*`）与 client 注册并入 `dsh-windows-superagent` 的同一个 bundle 和同一个 loader；不再需要单独安装 `dsh-windows-superagent-board`。侧栏保留 `Superagent` 与 `看板` 两个独立入口；「开始」页右栏的看板 guide 卡片、右侧看板页签、iframe 与 API 均保留。看板默认开启，随插件启动。
+- **包内看板资产** — 新增 `assets/board/{index.html,app.js,tokens.css}`，`package.json` 的 `files` 加入 `assets/board`，发布包共 46 个文件。
+- **从 v0.4.0 可直接升级** — 在 profile 里将 `dsh-windows-superagent` 升到 0.4.1 即可，配置与数据目录不变，重启 DeepSeek Harness 后生效。**如果此前另外安装过旧 `dsh-windows-superagent-board`，请先移除旧包并删除 profile 里手写的 `- id: superagent-board` 插件行**，再安装/升级本版本，避免与内置看板重复注册路由和入口。
+- **旧接口差异** — 看板 `/superagent-board/team/action` 仅支持 `update` / `remove`（网页只使用这两个动作）；`/work.json` 保留但返回 `[]`（当前页面不再读取它）。完整变更与升级步骤见 [docs/RELEASE-NOTES-0.4.1.md](docs/RELEASE-NOTES-0.4.1.md)。
+
 ## 0.4.0 — 2026-12-28（DSH 0.4.0-alpha.1）
 
 **0.4 活源码正式回迁 release 仓库，superagent 包发布 `0.4.0`；此前只在 release 分支上的 0.3.0 后修复全部保留。** 本版本把 `dsh-0.4-alpha.1` 的 DSH 0.4 适配（`36ac9b3`、`b56445c`、`bfd5ca3`）与 release 独有提交合并，并同步了仓库内看板包已有的 DSH 0.4 更新。GitHub Release 资产为 `dsh-windows-superagent-0.4.0.tgz`。
