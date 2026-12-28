@@ -43,6 +43,7 @@ import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { Passes } from './passes.ts'
+import { modelCatalog } from './model-catalog.ts'
 import { Setup } from './setup.ts'
 import { feishuSettings } from '../sources/feishu.ts'
 import { githubKind } from '../sources/github.ts'
@@ -86,11 +87,6 @@ export async function waitForStateLock(stateDir: string, { staleMs = 30_000, tim
   }
 }
 
-/**
- * Composition root of dsh-windows-superagent that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `DshExecutor`, and `MasterAssessor`.
- * Exposes the `SourceHost` service on the Cordis context for source plugins and coordinates startup, setup checks, HTTP route registration, and graceful shutdown.
- * Locks the state directory before opening SQLite so concurrent processes cannot corrupt or double-migrate state.
- */
 /** Appends one startup step to `boot.log` in the state directory, so a startup that never finishes still says where it stopped. */
 function bootTrace(stateDir: string, step: string, detail?: unknown): void {
   try {
@@ -99,6 +95,11 @@ function bootTrace(stateDir: string, step: string, detail?: unknown): void {
   } catch { /* tracing must never break startup */ }
 }
 
+/**
+ * Composition root of dsh-windows-superagent that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `DshExecutor`, and `MasterAssessor`.
+ * Exposes the `SourceHost` service on the Cordis context for source plugins and coordinates startup, setup checks, HTTP route registration, and graceful shutdown.
+ * Locks the state directory before opening SQLite so concurrent processes cannot corrupt or double-migrate state.
+ */
 export class Runtime extends Service implements SourceHost {
   readonly store: Store
   readonly setup: Setup
@@ -450,12 +451,12 @@ export class Runtime extends Service implements SourceHost {
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get githubProblem() { return setup.githubProblem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog() }
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => modelCatalog(this.ctx) }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
-    this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
+    this.closingFlag = true; this.team.dispose(); const passes = this.passes.stop(); this.stopped.abort()
     // DSH force-exits the host 5 s after a shutdown request; a teardown that waits longer never sends
     // `shutdown-complete` and blocks the desktop update handshake. Bound every wait, keeping a flush reserve.
     const budget = shutdownBudget(SHUTDOWN_BUDGET_MS, message => { this.ctx.logger.warn(message) })
@@ -484,4 +485,3 @@ export class Runtime extends Service implements SourceHost {
     }
   }
 }
-

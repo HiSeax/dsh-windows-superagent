@@ -1,6 +1,9 @@
-import { expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Config, type Machine } from '../src/deployment.ts'
-import { apply, boardTicketState } from '../src/index.ts'
+import { apply, boardHealthSummary, boardTicketState } from '../src/index.ts'
 import type { Ticket } from '../src/core/model.ts'
 
 // Stub Runtime to capture the resolved Machine settings and restart callback.
@@ -11,8 +14,20 @@ vi.mock('../src/app/runtime.ts', () => ({ waitForStateLock: async () => {}, Runt
   configured() { return true }
   async stop() {}
 } }))
+const boardServer = vi.hoisted(() => ({ start: vi.fn() }))
+vi.mock('../src/app/board-server.ts', () => ({ startBoardServer: boardServer.start }))
 /** Simulate the Cordis loader updating a volatile configuration reference in place. */
 const commit = (reference: unknown, value: unknown) => { (reference as Record<symbol, (value: unknown) => void>)[Symbol.for('cosmokit.volatile.write')]!(value) }
+const stateDirs: string[] = []
+
+beforeEach(() => {
+  boardServer.start.mockReset()
+  boardServer.start.mockRejectedValue(new Error('board server is not under test'))
+})
+
+afterEach(() => {
+  for (const directory of stateDirs.splice(0)) rmSync(directory, { recursive: true, force: true })
+})
 
 function context() {
   const handlers = new Map<string, () => void>()
@@ -24,7 +39,7 @@ function context() {
     effect: vi.fn(),
     fiber: { restart: vi.fn(async () => {}) },
     get: vi.fn((name: string) => name === 'settings' ? { describe } : undefined),
-    logger: { info: vi.fn(), error: vi.fn() },
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   }
   return { ctx, handlers, configure, describe }
 }
@@ -74,4 +89,36 @@ it('puts a ticket waiting on a person in the board blocked group, not among the 
   expect(boardTicketState(ticket({ assignments: [{ id: 'a', state: 'running', createdAt: '', report: { state: 'ready', summary: 'x' } }] }))).toBe('review')
   expect(boardTicketState(ticket({ assignments: [{ id: 'a', state: 'running', createdAt: '' }] }))).toBe('executing')
   expect(boardTicketState(ticket({ ended: { at: '', by: 'executor', outcome: 'stopped' } }))).toBe('stopped')
+})
+
+it('publishes the actual board URL to board-endpoint.json and replaces a stale endpoint', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'superagent-endpoint-'))
+  stateDirs.push(directory)
+  writeFileSync(join(directory, 'board-endpoint.json'), '{"url":"http://127.0.0.1:62161"}\n')
+  const close = vi.fn(async () => {})
+  boardServer.start.mockResolvedValueOnce({ url: 'http://127.0.0.1:54321', close })
+  const { ctx } = context()
+
+  await apply(ctx as never, Config({ stateDir: directory }))
+
+  const text = readFileSync(join(directory, 'board-endpoint.json'), 'utf8')
+  expect(text).toBe('{"url":"http://127.0.0.1:54321"}\n')
+  expect(JSON.parse(text)).toEqual({ url: 'http://127.0.0.1:54321' })
+  expect(ctx.logger.error).not.toHaveBeenCalled()
+  expect(ctx.logger.info).toHaveBeenCalledWith('dsh-windows-superagent board listening on %s', 'http://127.0.0.1:54321')
+  expect(typeof (boardServer.start.mock.calls[0]![0] as { health?: unknown }).health).toBe('function')
+})
+
+it('hands the watchdog only the poll and outbound health digest, with its timestamps', () => {
+  const health = {
+    'weixin-poll': { state: 'ready', detail: 'polling', at: '2026-12-25T03:40:00.000Z' },
+    'weixin-send': { state: 'error', detail: 'iLink sendMessage ret=-2 prepare failed', at: '2026-12-24T00:20:00.000Z' },
+    reply: { state: 'error', detail: '1 waiting; the last failure: ret=-2', at: '2026-12-24T00:25:00.000Z' },
+    runtime: { state: 'error', detail: 'unrelated entry' },
+  }
+  expect(boardHealthSummary({ health } as never)).toEqual({
+    'weixin-poll': health['weixin-poll'],
+    'weixin-send': health['weixin-send'],
+    reply: health.reply,
+  })
 })

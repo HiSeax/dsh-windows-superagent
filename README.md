@@ -3,7 +3,7 @@
 **在 Windows 上跑、以工单为单位、可审核的主动式编码 agent——作为 DSH 插件分发。**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.3%20tested-informational)](SETUP.md)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0--alpha.1%20tested-informational)](SETUP.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20no%20WSL-lightgrey)](#windows-适配)
 
 > 研究原型，非 DeepSeek 官方产品。由日常开发工作与编码 agent 共同产出，用前请自评。英文：[README.en.md](README.en.md)
@@ -36,13 +36,13 @@
 
 ## 适用与不适用
 
-**适用**：一个仓库一个团队；大家已在某个通道里；要开分支开 PR 并回原对话汇报；愿意先 `observe` 再开 `auto`；Windows + DSH 0.2+。
+**适用**：一个仓库一个团队；大家已在某个通道里；要开分支开 PR 并回原对话汇报；愿意先 `observe` 再开 `auto`；Windows + DSH 0.4+。
 
 **不适用**：要打磨好的成品；跨多仓库编排；不能接受 worker 以你的 OS 用户身份执行命令（Windows 上 `blockedCommands` 对 worker 不生效）。
 
 ## 快速开始
 
-前置：DSH 0.2+（实测 `0.2.2-rc.3`）、Node.js ≥ 18、pnpm、git。
+前置：DSH 0.4+（实测 `0.4.0-alpha.1`）、Node.js ≥ 22.19（或 24+）、pnpm 11.7、git。
 
 ```powershell
 git clone https://github.com/HiSeax/dsh-windows-superagent.git
@@ -58,9 +58,13 @@ node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs status -
 node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  --profile superagent
 ```
 
-> 0.2.6 的 board 包未声明 `dsh.bundle`：上面的 `dsh plugin add`（insert 行挂载）即可用；把它直接写进 `dsh.profile.bundles` 需要 0.2.6 之后的修复（已在 main，见 [docs/ops-notes.md](docs/ops-notes.md) §3）。
+> 仓库里的 board 包也已声明 `dsh.bundle` 并按 DSH 0.4 的 sidebar slots 适配；DSH 0.2.6 的旧 release 资产仅作历史版本保留。
 
 更多：**[SETUP.md](SETUP.md)** · 挂载示例 [`examples/profiles/desktop/cordis.patch.example.yml`](examples/profiles/desktop/cordis.patch.example.yml) · 端到端演示 [`examples/walkthrough.md`](examples/walkthrough.md)
+
+## 0.4.0 有什么新东西
+
+**superagent 0.4.0 正式支持 DSH 0.4.0-alpha.1**：0.4 活源码已回迁 release 仓库，并保留微信推送窗口重试、心跳收口、有界关闭、成员记忆隔离等 release 独有修复；同时发出真实 `board-endpoint.json`、带 token 的只读 `/health` 与更清楚的 pending 回复结果。完整说明见 [0.4.0 更新公告](docs/RELEASE-NOTES-0.4.0.md)。
 
 ## 0.3.0 有什么新东西
 

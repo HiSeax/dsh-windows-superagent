@@ -11,7 +11,7 @@
 > 中文文档：**[README.md](README.md)**
 
 `dsh-windows-superagent` is a **proactive coding agent for one GitHub repository**, packaged as
-a bundle for [DeepSeek Harness](https://www.deepseek.com/en/harness/) **0.2+**. It listens
+a bundle for [DeepSeek Harness](https://www.deepseek.com/en/harness/) **0.4+**. It listens
 to GitHub and, optionally, Feishu, a local DSH Session, or a personal WeChat account
 through its iLink bot. When someone allowed asks the agent for work, it opens a work item
 (a **ticket**), works on it in its own agent session and directory, and answers in the
@@ -52,8 +52,9 @@ It is **not a fork of DSH and does not replace DSH**. Without a DSH host it does
 | MCP client (mount your own MCP servers) | Service scripts: `scripts/dsh-windows-superagent.mjs`, `scripts/install-windows.ps1` |
 
 **Version compatibility (measured on this machine).** Tested against **DSH
-`0.2.2-rc.3`**. `scripts/install-windows.ps1` refuses a `dsh` older than **0.2** (0.1.x has
-no `--profile`). A DSH upgrade can break:
+`0.4.0-alpha.1`**. This package declares `engines.dsh` `^0.4.0-alpha.1`.
+`scripts/install-windows.ps1` still refuses a `dsh` older than **0.2** (0.1.x has
+no `--profile`), but the plugin itself requires 0.4.0-alpha.1. A DSH upgrade can break:
 
 - the board's client bundle (it injects `@deepseek-ai/dsh-client-*` modules and filters
   `worker-*` sessions through the `sessions` service's `list` store shape and the
@@ -138,7 +139,7 @@ dsh-windows-superagent-release/
 └── packages/
     ├── dsh-windows-superagent/              the orchestrator plugin (Sources, Engine, Policy,
     │                                prompts, executor, channels, docs 000–008, tests)
-    └── dsh-windows-superagent-board/        the read-only board panel (DSH 0.2.x client plugin)
+    └── dsh-windows-superagent-board/        the read-only board panel (DSH 0.4 sidebar client plugin)
 ```
 
 The two packages are independent DSH plugins. `dsh-windows-superagent-board` does not fork or
@@ -203,7 +204,7 @@ Unix-only in practice. What this release adds:
 
 **Good fit:** one repository and one team; a channel people already use; you want branches
 and pull requests answered in the same conversation; you will review `observe` decisions
-before `auto`; Windows + DSH 0.2+.
+before `auto`; Windows + DSH 0.4+.
 
 **Not a good fit:** you want a polished supported product; you need multi-repo
 orchestration; you cannot accept that worker sessions run commands as your OS user, or
@@ -211,7 +212,7 @@ that on Windows `blockedCommands` is not enforced for workers.
 
 ## Install
 
-Prerequisites: **DSH 0.2+** (tested on `0.2.2-rc.3`) with the `dsh` CLI, **Node.js ≥ 18**,
+Prerequisites: **DSH 0.4+** (tested on `0.4.0-alpha.1`) with the `dsh` CLI, **Node.js ≥ 22.19** (or 24+),
 **pnpm**, **git**, and a **GitHub account for the agent** (a token with repo scope).
 
 ```powershell

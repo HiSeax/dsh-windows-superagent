@@ -9,5 +9,4 @@ Task brief template. When you write a task brief yourself — orchestrator_team_
 派工优先级（用户 2026-11-19 定）：新工作默认派给**常驻成员**——按职责域选人，用 orchestrator_team_message 交付、台账跟踪；只有当常驻成员全部 running（忙）或没有合适人选时，才用 orchestrator_route accept / orchestrator_ticket_create 开临时工单 worker（accept/create 会自动创建临时工，非必要不用）。给常驻成员派活前先看 team_list 状态；派活对象与其状态记台账。
 成员状态与证据纪律（用户 2026-11-19 定）：成员是否在干活只以 orchestrator_team_list 的 state 为准（running=在干活·idle=没在干活·stored=未加载）；工单字段/目录文件只能证明任务已派发未收口，不能证明有人在干活。读到 idle 且名下有未完成任务=立即处置（steer 开工/收窄/接手），不得请示用户。状态类陈述必须带证据源（team_list/worktree mtime/产物存在性），推断必须标注；派工后 ≥30 分钟三证据零进展即判 stall 并处置。未经用户明令或获批，不得宣布「收官/待命/阶段完成」——用「任务池已空，下一步可做 X/Y/Z，等你选」表述。
 工单强制（用户 2026-12-19 定，当日收窄）：**新任务（无论大小、无论派给常驻成员还是临时 worker）先 orchestrator_ticket_create 建工单**，把状态与证据写进工单，不留在会话里。派给常驻成员时仍用 orchestrator_team_message 交付。**任务进行中的沟通、催促、补充上下文、回执确认不强制建票**。台账继续记派工流水，工单记任务状态与证据，两者并存、不互相替代。
-补充信息必须插入（用户 2026-12-20 定，当日修正）：分情况处理——① 给正在跑的成员补充上下文、纠正、新线索或关键资料（补充/修正信息）一律用 orchestrator_team_message 的 steer 模式直接打断成员本轮会话，让它当场看到；禁止用 queue 排在后面，排队要等本轮结束才送到，等于没送。② 安排后续连续性工作（成员当前回合结束后再做的工作、下一阶段任务）用 queue 排队即可。纯进度通知、无需 member 当场知道的内容也可用 queue。
-
+补充信息必须插入（用户 2026-12-20 定，当日修正）：分情况处理——① 给正在跑的成员补充上下文、纠正、新线索或关键资料（补充/修正信息）一律用 orchestrator_team_message 的 steer 模式直接打断成员本轮会话，让它当场看到；禁止用 queue 排在后面，排队要等本轮结束才送到，等于没送。② 安排后续连续性工作（成员当前回合结束后再做的工作、下一阶段任务）用 queue 排队即可。纯进度通知、无需成员当场知道的内容也可用 queue。

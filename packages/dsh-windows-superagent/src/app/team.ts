@@ -185,7 +185,20 @@ export class Team {
   private static readonly WAKE_DEBOUNCE_MS = 50
   private wakeTimer: ReturnType<typeof setTimeout> | undefined
   private wakeInFlight = false
+  private disposed = false
   constructor(private readonly host: TeamHost) {}
+
+  /**
+   * Stops the debounce timer; the Runtime calls this before closing the shared Store, whose reads the wake would use.
+   * Safe to call more than once.
+   */
+  dispose(): void {
+    this.disposed = true
+    if (this.wakeTimer !== undefined) {
+      clearTimeout(this.wakeTimer)
+      this.wakeTimer = undefined
+    }
+  }
 
   /** The roster rows in roster order; a teammate whose Session is not loaded reports `stored`. */
   async list(): Promise<TeammateRow[]> {
@@ -370,12 +383,15 @@ export class Team {
 
   /** A teammate's delivery is a push signal: steer ready/blocked-question reports into the main Session, even while it runs. */
   private scheduleWake(report: TeamReport): void {
+    if (this.disposed) return
     if (!isDecisionReport(report)) return
     if (this.wakeTimer !== undefined || this.wakeInFlight) return
     if (this.host.wakeOnTeammateReport?.() === false) return
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined
-      void this.wakeMaster()
+      void this.wakeMaster().catch(error => {
+        this.host.context.logger?.warn('dsh-windows-superagent could not wake the main Session from the team timer: %s', String(error))
+      })
     }, Team.WAKE_DEBOUNCE_MS)
   }
 
@@ -462,7 +478,7 @@ export class Team {
     // Parent scope: the preset-inherited globals (the Executor mask's universe). Own scope: the same set after masks
     // plus the Session's scoped registrations. The union keeps currently-denied tools visible so they can be re-enabled.
     for (const scope of [scopeParentOf(agent), scopeOf(agent.ctx)]) {
-      for (const schema of tools.schemas(scope)) {
+      for (const schema of tools.getAll(scope)) {
         if (schema.name === 'orchestrator_team_report' || schema.name === 'run_code') continue
         if (!known.has(schema.name)) known.set(schema.name, { name: schema.name, ...(schema.description ? { description: schema.description } : {}) })
       }
@@ -483,7 +499,7 @@ export class Team {
     try {
       const tools = agent.ctx?.tools
       if (!tools) return { count: 0, hasReport: false }
-      const schemas = tools.schemas(scopeOf(agent.ctx))
+      const schemas = tools.getAll(scopeOf(agent.ctx))
       return { count: schemas.length, hasReport: schemas.some(tool => tool.name === 'orchestrator_team_report') }
     } catch {
       return { count: 0, hasReport: false }

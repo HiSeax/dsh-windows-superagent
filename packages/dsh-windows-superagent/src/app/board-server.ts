@@ -25,6 +25,14 @@ export interface BoardTeam {
   status?(): { lastWakeAt: string | null; pendingReports: number }
 }
 
+/** A read-only health digest for the watchdog; the board token protects it like the other board routes. */
+export interface BoardHealthEntry {
+  state: string
+  detail: string
+  at?: string
+}
+export type BoardHealth = Record<string, BoardHealthEntry>
+
 const NAME = z.string().trim().min(1).max(40)
 const ROLE = z.string().trim().min(1).max(200)
 const BRIEF = z.string().trim().max(4000)
@@ -86,14 +94,16 @@ async function runTeamAction(team: BoardTeam, action: z.infer<typeof TeamAction>
 /**
  * Starts the board server on 127.0.0.1. `snapshot` supplies `board.json`; `action` runs one ticket
  * action and its `code` becomes the HTTP status when it fails. `team`, when set, serves the runtime team
- * management routes. Port 0 asks the OS for a free port.
+ * management routes. `health`, when set, exposes a small read-only digest so a watchdog without the DSH
+ * launch token can still detect failed outbound delivery. Port 0 asks the OS for a free port.
  */
-export async function startBoardServer({ port, token, snapshot, action, team }: {
+export async function startBoardServer({ port, token, snapshot, action, team, health }: {
   port: number
   token: string
   snapshot: () => Promise<unknown>
   action: (kind: string, ticketId: string) => Promise<BoardActionResult>
   team?: BoardTeam
+  health?: () => BoardHealth | Promise<BoardHealth>
 }): Promise<BoardServerHandle> {
   const authorized = (request: IncomingMessage): boolean => request.headers.authorization === `Bearer ${token}`
 
@@ -105,6 +115,16 @@ export async function startBoardServer({ port, token, snapshot, action, team }: 
         sendJson(response, 200, await snapshot())
       } catch {
         sendJson(response, 500, { ok: false, message: 'snapshot failed' })
+      }
+      return
+    }
+    if (request.method === 'GET' && path === '/health') {
+      if (!authorized(request)) return sendJson(response, 401, { ok: false, message: 'unauthorized' })
+      if (!health) return sendJson(response, 404, { ok: false, message: 'health is not reported here' })
+      try {
+        sendJson(response, 200, { ok: true, health: await health() })
+      } catch {
+        sendJson(response, 500, { ok: false, message: 'health unavailable' })
       }
       return
     }

@@ -1,24 +1,42 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import type { PromptPresentation } from '@deepseek-ai/dsh-system-prompt'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { agentEvents, installModelSelection, type Agent, type ModelSelection, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { agentEvents, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { initializeRoleModel } from '../src/app/role-models.ts'
 const contexts: Context[] = []
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())); vi.restoreAllMocks() })
 async function fixture() {
-  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SystemPrompt)
+  const ctx = new Context(); contexts.push(ctx)
+  const presentation: PromptPresentation = { sections: [], contexts: [], variables: {} }
+  ctx.reflect.provide('systemPrompt', {
+    assemble: () => ctx.waterfall('system-prompt/assemble', presentation, {}, async () => presentation),
+  })
   const resolve = vi.fn(async value => value)
   const flush = vi.fn(async () => {})
   ctx.reflect.provide('llm', { resolveCallConfig: resolve })
   ctx.reflect.provide('sessionPersistence', { flush })
-  const session = Session.create(SessionId('role-model'))
+  const events: { type: string; data: unknown; seq: number; time: number }[] = []
+  let header: ModelSelection | undefined
+  let selection: ModelSelection | undefined
+  const host = { current: { provider: 'host', model: 'default', reasoningEffort: ReasoningEffortId('high') } }
+  let session: Session
+  session = {
+    requestHeader: () => header ? { config: header } : undefined,
+    snapshotEvents: () => events as never,
+    append: (type: string, data: any) => {
+      const event = { type, data, seq: events.length, time: Date.now() }
+      events.push(event)
+      if (type === 'request/header') header = data.header.config
+      if (type === 'model/selection') selection = data
+      ctx.emit('session/event', session, event as never)
+      return event as never
+    },
+  } as unknown as Session
   const agent = { ctx, session } as Agent
-  const host: ModelSelectionRef = { get current() { return session.requestHeader()?.config ?? { provider: 'host', model: 'default', reasoningEffort: ReasoningEffortId('high') } }, assembled: undefined }
-  installModelSelection(ctx, host)
-  const request = () => agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step: 1, signal: new AbortController().signal }, async () => ({ provider: 'seed', model: 'seed' }))
-  const record = (selection: ModelSelection) => { const event = session.append('request/header', { header: { config: selection }, reason: 'initial' }); ctx.emit('session/event', session, event) }
+  const request = () => agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step: 1, signal: new AbortController().signal }, async () => selection ?? header ?? host.current)
+  const record = (value: ModelSelection) => { session.append('request/header', { header: { config: value }, reason: 'initial' }) }
   return { ctx, agent, host, resolve, flush, request, record }
 }
 it('keeps prompt variables and initial routing on the role model without saving the host default', async () => {

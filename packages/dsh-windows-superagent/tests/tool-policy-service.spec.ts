@@ -14,7 +14,8 @@ function setup() {
   const agentCtx = new Context()
   const agent = { id: 'agent-1', ctx: agentCtx }
   bindScopeParent(agent, {})
-  ctx.reflect.provide('tools', { schemas: (scope?: object) => scope ? [{ name: 'mcp__argo__argo_search', description: 'Search' }] : [...registry.values()],
+  const schemas = (scope?: object) => scope ? [{ name: 'mcp__argo__argo_search', description: 'Search' }] : [...registry.values()]
+  ctx.reflect.provide('tools', { schemas, getAll: schemas,
     get: (name: string, scope?: object) => scope === agent && name === 'mcp__argo__argo_search' ? { name } : undefined })
   ctx.reflect.provide('agents', { list: () => [], get: (id: string) => id === 'agent-1' ? agent : undefined })
   const key = {}

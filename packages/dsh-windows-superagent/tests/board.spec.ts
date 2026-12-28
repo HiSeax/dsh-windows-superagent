@@ -61,6 +61,39 @@ describe('startBoardServer', () => {
       await h.close()
     }
   })
+
+  it('exposes a token-protected read-only health digest for the watchdog', async () => {
+    const health = {
+      'weixin-send': { state: 'error', detail: 'iLink sendMessage ret=-2 prepare failed', at: '2026-12-24T00:20:00.000Z' },
+      reply: { state: 'error', detail: '1 waiting; the last failure: ret=-2', at: '2026-12-24T00:25:00.000Z' },
+    }
+    const h = await startBoardServer({ port: 0, token: 't', snapshot: async () => ({}), action: async () => ({ ok: true }), health: () => health })
+    try {
+      expect((await fetch(`${h.url}/health`)).status).toBe(401)
+      const response = await fetch(`${h.url}/health`, { headers: { authorization: 'Bearer t' } })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ ok: true, health })
+    } finally {
+      await h.close()
+    }
+    const bare = await startBoardServer({ port: 0, token: 't', snapshot: async () => ({}), action: async () => ({ ok: true }) })
+    try {
+      expect((await fetch(`${bare.url}/health`, { headers: { authorization: 'Bearer t' } })).status).toBe(404)
+    } finally {
+      await bare.close()
+    }
+  })
+
+  it('returns 500 when the health digest cannot be read', async () => {
+    const h = await startBoardServer({ port: 0, token: 't', snapshot: async () => ({}), action: async () => ({ ok: true }), health: () => { throw new Error('health is gone') } })
+    try {
+      const response = await fetch(`${h.url}/health`, { headers: { authorization: 'Bearer t' } })
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({ ok: false, message: 'health unavailable' })
+    } finally {
+      await h.close()
+    }
+  })
 })
 describe('team routes', () => {
   const calls: string[] = []

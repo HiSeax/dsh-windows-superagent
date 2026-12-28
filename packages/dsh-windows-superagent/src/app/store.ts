@@ -250,6 +250,11 @@ export class Store implements Repositories {
 
   /** Delivery status of a queued message; receipts are retained permanently so message IDs are idempotent. */
   replyStatus(id: string): ReplyStatus | undefined { return this.receipts.get(id)?.status }
+  /** Retry state of a message's still-pending reply effect: failed attempts and the last error. */
+  replyAttempt(id: string): { attempts: number; error: string } | undefined {
+    const row = this.db.prepare("SELECT attempts, error FROM effect WHERE kind = 'reply' AND key = ?").get(id)
+    return row ? { attempts: Number(row.attempts), error: String(row.error ?? '') } : undefined
+  }
   /** Outbox message receipts for channel delivery; only `Outbox` writes to `receipts`. */
   readonly receipts = {
     get: (id: string): Receipt | undefined => this.values<Receipt>('SELECT value FROM outbox WHERE id = ?', id)[0],

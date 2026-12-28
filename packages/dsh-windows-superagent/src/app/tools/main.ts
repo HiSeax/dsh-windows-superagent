@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { UserError, followupOwners, key, reasonText, type Decision, type DecisionKind, type EngineForMainSession, type EngineForPeople }
+import { UserError, followupOwners, key, reasonText, type Decision, type DecisionKind, type EngineForMainSession, type EngineForPeople, type ReplyStatus }
   from '../../core/index.ts'
 import { IM_WORDS, NOTE_WORDS, TICKET_NOTE_WORDS, wordCount } from '../../infra/text.ts'
 import { AssessmentSchema, EvalReadSchema, WorktreeNameSchema, type MasterAssessor } from '../assessment.ts'
@@ -26,7 +26,7 @@ export const TicketNoteSchema = z.string().trim().min(1)
 export interface MainToolsHost {
   readonly context: Context
   readonly engine: Pick<EngineForMainSession, 'createTicket' | 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note'> & EngineForPeople
-  readonly store: Pick<Store, 'tickets' | 'triggers' | 'threads' | 'atomic' | 'replyStatus' | 'settings'>
+  readonly store: Pick<Store, 'tickets' | 'triggers' | 'threads' | 'atomic' | 'replyStatus' | 'replyAttempt' | 'settings'>
   readonly prompts: Pick<Prompts, 'preview' | 'save'>
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'modelRetry'>
   readonly settings: Pick<Settings, 'view' | 'block' | 'save' | 'pause' | 'sync'>
@@ -46,6 +46,14 @@ function routed(host: MainToolsHost, result: { decision?: DecisionKind; reason: 
   const ticket = result.ticketId ? host.store.tickets.get(result.ticketId) : undefined
   return { ...(result.decision ? { decision: result.decision } : {}), reason: result.reason,
     ...(ticket ? { ticket: ticketCard(ticket) } : {}) }
+}
+/** Formats a reply's delivery state without letting a still-pending message read like a delivered one. */
+function replyResult(host: MainToolsHost, id: string, initial: ReplyStatus): Record<string, unknown> {
+  const status = host.store.replyStatus(id) ?? initial
+  if (status !== 'pending') return { status }
+  const attempt = host.store.replyAttempt(id)
+  return { status, delivered: false, note: '尚未送达，重试中',
+    ...(attempt ? { attempts: attempt.attempts, ...(attempt.error ? { last_error: attempt.error.slice(0, 500) } : {}) } : {}) }
 }
 /** The teammate a ticket is dispatched to, found by id, name or Session id. */
 async function teammateOf(host: MainToolsHost, teammate: string): Promise<{ id: string; name: string }> {
@@ -252,7 +260,7 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
           ...(args.ticket_id ? { ticketId: args.ticket_id } : {}), ...(args.human_action ? { question: args.human_action } : {}),
           ...(args.attachments?.length ? { attachments: args.attachments } : {}) })
         await host.sendReplies()
-        return { status: host.store.replyStatus(reply.id) ?? reply.status }
+        return replyResult(host, reply.id, reply.status)
       },
     }),
     tool({

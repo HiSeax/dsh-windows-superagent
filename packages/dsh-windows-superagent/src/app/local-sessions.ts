@@ -40,7 +40,7 @@ export class LocalSessions implements SourceSessions {
   async page(id: string, before: number, limit: number): Promise<SessionLogPage> {
     if (!Number.isSafeInteger(before) || before <= 0) return { messages: [] }
     const request = { address: { kind: 'session' as const, sessionId: id as SessionId }, throughSeq: before - 1, maxMessages: limit }
-    const result = await this.host.context.sessionController.page(request, this.host.lifetime)
+    const result = await this.host.context.sessionController.events(request, this.host.lifetime)
     const oldest = result.records[0]
     return { messages: result.records.flatMap(record => record.type === 'event' ? messageOf(record.event) : []),
       ...result.hasMore && oldest ? { next: oldest.event.seq } : {} }

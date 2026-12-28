@@ -270,7 +270,7 @@ describe('LocalSessions', () => {
     ctx.reflect.provide('sessionPersistence', { open: async () => reader, flush: async () => {}, stat })
     ctx.reflect.provide('sessionController', {
       resolveAgent: async (id: SessionId) => agents.has(id) ? { agent: agents.get(id)! } : { error: { code: 'session/not-found' } },
-      page,
+      events: page,
     })
     const sessions = new LocalSessions({ context: ctx, lifetime: new AbortController().signal })
     return { sessions, target, inbox, agents, page, stat, steer, followup }

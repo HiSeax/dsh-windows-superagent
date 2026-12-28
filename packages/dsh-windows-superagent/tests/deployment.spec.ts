@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Config, DEFAULT_ORCHESTRATOR_TOOLS, DEFAULT_WORKER_TOOLS, executable, machineOf, resolveGithub, resolveFeishuBot, type Machine, type Probe } from '../src/deployment.ts'
@@ -18,19 +18,25 @@ const lark = (status: object, mode = 'bot', bot: object = { bot: { open_id: 'ou_
   `case "$*" in\n  "auth status") echo '${JSON.stringify(status)}' ;;\n  "config strict-mode") echo 'strict-mode: ${mode} (source: profile)' ;;\n  "api GET /open-apis/bot/v3/info --as bot --format ndjson") echo '${JSON.stringify(bot)}' ;;\nesac`
 const minimal = (overrides: Record<string, unknown> = {}) => ({ stateDir: join(dir, 'state'), ...overrides })
 const machine = (overrides: Partial<Machine> = {}): Machine => ({ ...machineOf(Config(minimal())), ...overrides })
+/** On Windows a #! script runs through Git for Windows' sh; the CLI path found on PATH stays the script itself. */
+const sh = process.platform === 'win32'
+  ? process.env.PATH?.split(delimiter).map(directory => join(directory, 'sh.exe')).find(existsSync) ?? 'sh'
+  : 'sh'
 /** Runs commands like worker shells do, but locally: the stand-ins first on PATH, then the system's git. */
-const probe: Probe = async argv => (await exec(argv[0]!, argv.slice(1), { env: { PATH: path, HOME: dir } })).stdout
+const probe: Probe = async argv => (await (process.platform === 'win32'
+  ? exec(sh, [argv[0]!, ...argv.slice(1)], { env: { PATH: path, HOME: dir } })
+  : exec(argv[0]!, argv.slice(1), { env: { PATH: path, HOME: dir } }))).stdout
 const setupError = (place: string, code: string, values: Record<string, unknown> = {}) => expect.objectContaining({ place, code, values: expect.objectContaining(values) })
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'deployment-'))
   mkdirSync(join(dir, 'bin')); mkdirSync(join(dir, 'state', 'worker-bin'), { recursive: true }); mkdirSync(join(dir, 'widgets', 'src'), { recursive: true })
-  path = [join(dir, 'state-link', 'worker-bin'), `${join(dir, 'state', 'worker-bin')}/`, join(dir, 'bin'), '/usr/bin', '/bin'].join(':')
+  path = [join(dir, 'state-link', 'worker-bin'), `${join(dir, 'state', 'worker-bin')}/`, join(dir, 'bin'), '/usr/bin', '/bin'].join(delimiter)
   gh(join(dir, 'bin', 'gh'), 'Agent-Bot')
   program(join(dir, 'bin', 'lark-cli'), lark({ appId: 'cli_bot', brand: 'lark', identities: { bot: { status: 'ready' } } }))
   // Stale worker shims with the same binary name must be skipped regardless of PATH normalization or symlinks.
   program(join(dir, 'state', 'worker-bin', 'gh'))
-  symlinkSync(join(dir, 'state'), join(dir, 'state-link'))
+  symlinkSync(join(dir, 'state'), join(dir, 'state-link'), process.platform === 'win32' ? 'junction' : 'dir')
   await exec('git', ['init', '-q', join(dir, 'widgets')], { env: gitEnv() })
   await exec('git', ['-C', join(dir, 'widgets'), 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git'], { env: gitEnv() })
 })
@@ -46,10 +52,21 @@ describe('configuration schema', () => {
     // Limits are volatile references that the loader updates in place and callers read when used.
     expect({ ...read, promptMaxChars: read.promptMaxChars.get(), admissionContextMaxPages: read.admissionContextMaxPages.get(),
       admissionContextTimeoutMs: read.admissionContextTimeoutMs.get(), wakeOnTeammateReport: read.wakeOnTeammateReport.get(),
-      orchestratorTools: { allow: read.orchestratorTools.allow.get() }, workerTools: { allow: read.workerTools.allow.get() } })
+      orchestratorTools: { allow: read.orchestratorTools.allow.get() }, workerTools: { allow: read.workerTools.allow.get() },
+      sessionSweep: { enabled: read.sessionSweep.enabled.get(), archiveOnEnd: read.sessionSweep.archiveOnEnd.get(),
+        sweepIntervalMs: read.sessionSweep.sweepIntervalMs.get(), retentionMs: read.sessionSweep.retentionMs.get() },
+      idleRestart: { enabled: read.idleRestart.enabled.get(), rssThresholdMB: read.idleRestart.rssThresholdMB.get(),
+        sampleIntervalMs: read.idleRestart.sampleIntervalMs.get(), idleGraceMs: read.idleRestart.idleGraceMs.get(),
+        watchdogUrl: read.idleRestart.watchdogUrl.get(), failureCooldownMs: read.idleRestart.failureCooldownMs.get() },
+      jobsRingEnabled: read.jobsRingEnabled.get(), jobsRingSweepIntervalMs: read.jobsRingSweepIntervalMs.get(),
+      jobsRingSettledRetainBytes: read.jobsRingSettledRetainBytes.get(), jobsRingConsumeUnread: read.jobsRingConsumeUnread.get() })
       .toEqual({ stateDir: join(dir, 'state'), promptMaxChars: 100000, admissionContextMaxPages: 10, admissionContextTimeoutMs: 15000,
         heartbeat: { enabled: false, intervalMinutes: 30, activeFrom: '08:00', activeTo: '23:00', projects: [] }, wakeOnTeammateReport: true,
-        orchestratorTools: { allow: [...DEFAULT_ORCHESTRATOR_TOOLS] }, workerTools: { allow: [...DEFAULT_WORKER_TOOLS] } })
+        orchestratorTools: { allow: [...DEFAULT_ORCHESTRATOR_TOOLS] }, workerTools: { allow: [...DEFAULT_WORKER_TOOLS] },
+        sessionSweep: { enabled: true, archiveOnEnd: true, sweepIntervalMs: 21_600_000, retentionMs: 86_400_000 },
+        idleRestart: { enabled: false, rssThresholdMB: 3072, sampleIntervalMs: 60_000, idleGraceMs: 600_000,
+          watchdogUrl: 'http://127.0.0.1:7899', failureCooldownMs: 300_000 },
+        jobsRingEnabled: true, jobsRingSweepIntervalMs: 600_000, jobsRingSettledRetainBytes: 16_384, jobsRingConsumeUnread: false })
     expect(() => Config(minimal({ stateDir: 'relative/dir' }))).toThrow()
     expect(() => Config(minimal({ stateDir: '~/dir' }))).toThrow()
   })

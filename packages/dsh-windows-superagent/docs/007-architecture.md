@@ -426,6 +426,10 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `src/client/marks.ts` | The marks of the states the views classify: a Ticket's or a Thread's stage, a Source's state and a Decision's outcome, each as a dot, an icon, a tone and a label |
 | `src/client/locales.ts` | All copy in both languages, and the glossary of [001 Domain model](001-domain.md) |
 | `src/client/client.css`, `css.d.ts` | The panel's stylesheet, loaded as text |
+| `src/client/team.tsx` | The runtime Team settings page: roster, member actions, role tools and the change audit |
+| `src/app/model-catalog.ts` | The management panel's model catalog, rebuilt on the DSH 0.4 LLM registry |
+| `src/app/planning.ts` | The planning-with-files ticket scaffold and its hard gate |
+| `src/app/shutdown.ts` | The bounded shutdown budget shared by teardown steps, with a protected final-flush reserve |
 
 `src/sources/github.ts`, `src/sources/feishu.ts`, `src/sources/local.ts` and `src/sources/weixin.ts` are also the entries of the four Source plugins, built by `tsdown.config.ts` and exported in `package.json` as `./github-watch`, `./feishu-watch`, `./local-watch` and `./weixin-watch`. The bundle's `cordis.patch.yml` inserts the five plugins, with Feishu, the local Session Source and the Weixin Source disabled.
 
@@ -484,6 +488,17 @@ Some generic modules still refer directly to GitHub or Feishu, and the local Ses
 | `tests/locales.spec.ts`, `tests/styles.spec.ts` | The copy in both languages, the stylesheet |
 | `tests/class-docs.spec.ts` | Every class in `src` has a JSDoc block before it |
 | `tests/docs.spec.ts` | Numbered documents link only to earlier ones, every local link resolves, no document has merge conflict markers, and this document's tables list every module and every test |
+| `tests/local-repository.spec.ts` | The local repository of a GitHub-less deployment: created on demand, or rejected when it is not a git repository |
+| `tests/panel-team.spec.tsx` | The runtime Team settings page and its member actions |
+| `tests/planning.spec.ts` | The planning domain rules: plan state, ticket eligibility and review |
+| `tests/planning-files.spec.ts` | The planning-with-files ticket scaffold and file helpers |
+| `tests/planning-gate.spec.ts` | The planning completion gate that holds the final report |
+| `tests/planning-runtime.spec.ts` | Planning files and the gate through a running Runtime |
+| `tests/shutdown-budget.spec.ts` | The shared shutdown deadline and its protected final-flush reserve |
+| `tests/team-runtime.spec.ts` | The runtime team's state while a teammate subagent is still running |
+| `tests/teammate-prompt.spec.ts` | The teammate system prompt and its report template |
+| `tests/teammate-report.spec.ts` | The teammate report guard and its fallback report |
+| `tests/weixin-lifecycle.spec.ts` | The Weixin long-poll lifecycle and recovery after a silent loop exit |
 
 `tests/fixtures/` holds what several tests share: `host.ts`, a simulated DeepSeek Harness host; `panel-server.ts` and `panel.tsx`, the fake management API and the panel around a page; `deployment.ts`, a resolved deployment; `git.ts`, the environment of every git the tests start, which names no repository; and `async.ts`.
 

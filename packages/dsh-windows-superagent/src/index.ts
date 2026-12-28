@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import { Runtime, waitForStateLock } from './app/runtime.ts'
 import { buildBoard } from './app/board.ts'
 import { boardActions } from './app/board-actions.ts'
-import { startBoardServer } from './app/board-server.ts'
+import { startBoardServer, type BoardHealth } from './app/board-server.ts'
 import type { Ticket } from './core/model.ts'
 import { ticketStage } from './core/stage.ts'
 import { Config, machineOf, type DeploymentConfig } from './deployment.ts'
@@ -18,6 +18,17 @@ export { Config }
 
 /** The loopback board port; 0 asks the OS for a free port so isolated instances cannot collide with production. */
 const BOARD_PORT = Number(process.env.DSH_SUPERAGENT_BOARD_PORT ?? '0')
+/** The health entries a watchdog needs to notice failed outbound delivery, without exposing the rest of the state. */
+const BOARD_HEALTH_KEYS = ['weixin-poll', 'weixin-send', 'reply'] as const
+/** A small read-only health digest for the board-token fallback when the DSH state endpoint requires a launch token. */
+export function boardHealthSummary(runtime: Pick<Runtime, 'health'>): BoardHealth {
+  const summary: BoardHealth = {}
+  for (const name of BOARD_HEALTH_KEYS) {
+    const entry = runtime.health[name]
+    if (entry) summary[name] = { state: entry.state, detail: entry.detail, ...(entry.at ? { at: entry.at } : {}) }
+  }
+  return summary
+}
 
 /** Reads the board token, creating a 32-byte hex one with owner-only permissions when the file is missing or empty. */
 function boardToken(stateDir: string): string {
@@ -99,6 +110,7 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
       snapshot,
       action: boardActions(runtime.store, runtime.engine),
       team: runtime.team,
+      health: () => boardHealthSummary(runtime),
     })
     try {
       writeFileSync(join(machine.stateDir, 'board-endpoint.json'), JSON.stringify({ url: board.url }) + '\n', { mode: 0o600 })

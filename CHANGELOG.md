@@ -3,7 +3,21 @@
 All notable changes to `dsh-windows-superagent` (formerly `dsh-superagent`) are recorded here.
 This is a research prototype; entries describe user-visible behaviour, not a stability promise.
 
-## 未发布 — 2026-12-27（DSH 0.4.0-alpha.1）
+## 0.4.0 — 2026-12-28（DSH 0.4.0-alpha.1）
+
+**0.4 活源码正式回迁 release 仓库，superagent 包发布 `0.4.0`；此前只在 release 分支上的 0.3.0 后修复全部保留。** 本版本把 `dsh-0.4-alpha.1` 的 DSH 0.4 适配（`36ac9b3`、`b56445c`、`bfd5ca3`）与 release 独有提交合并，并同步了仓库内看板包已有的 DSH 0.4 更新。GitHub Release 资产为 `dsh-windows-superagent-0.4.0.tgz`。
+
+- **DSH 0.4 API、模型目录与 bundle 引擎适配** — 引入 `src/app/model-catalog.ts`，管理面板的模型列表改用 0.4 LLM registry；session 读取、工具枚举（`tools.getAll`）、bundle patch parser 与相关测试夹具同步 0.4 API。`engines.dsh` 为 `^0.4.0-alpha.1`，23 个 peer 与 dev 依赖对齐 0.4.0-alpha.1（Cordis `4.2.2-alpha.3`、schemastery `3.20.2-alpha.3`），Node 需求 22.19+ / 24+。
+- **真实 board endpoint 与 watchdog 健康摘要** — superagent 启动后把实际 loopback URL 写入 `<stateDir>/board-endpoint.json`；board API 端口默认由 OS 分配（`DSH_SUPERAGENT_BOARD_PORT` 可覆盖），不再与其他实例抢 8916。带 board token 的只读 `GET /health` 只暴露 `weixin-poll` / `weixin-send` / `reply` 三块状态，供没有 launch token 的看门狗判断出站是否失败。
+- **pending 回复的结果说清楚** — `orchestrator_reply` 在 `status=pending` 时明确返回 `delivered: false`、`note: 尚未送达，重试中`、`attempts` 与 `last_error`，不再把排队回复当作已送达。
+- **保留 release 独有的微信推送窗口修复** — `ret=-2 errcode=0 prepare failed` 被识别为推送窗口关闭，回复保留在队列中按 30→60 分钟退避；同一联系人的新入站会清掉关闭状态并立即唤醒该会话的待发队列。`Effects.wake`、`Outbox.retry`、`RetryLater` 与 `KV.weixin.window` 一并保留。
+- **保留 release 独有的可靠性与团队修复** — 4 秒有界关闭（`src/app/shutdown.ts`，flush 保留最后一次 800ms）；ready / 带问题的 blocked 报告以决策事件 steer 主会话（含运行中）；成员、工单执行器及其子代理看不到也不能调用 `mnemon_*` 记忆工具；主控在晚加载工具出现后重新计算工具白名单；晚加载的 `Team.dispose()` 仍随关闭流程释放。
+- **默认提示词保留 rev12 / rev15 文本** — 角色提示词与三个团队段继续按原文加载（`promptExactFile`），`legacyDelivery` 供旧配置迁移；主控中文提示词中的遗留英文词 `member` 改为「成员」，其余文本不变。
+- **看板 0.4 适配已包含在本版本仓库** — 使用 DSH 0.4 核心 `slots` 的 `sidebar.panellist` / `main` 独立注册看板（id `superagent-board`），「开始」页 guide 与右侧看板页签保留，顶部悬浮入口已移除；刷新轮询不重建成员区，保留鲸鱼装饰。
+- **测试与 Windows 适配** — 修正 Windows 路径、换行、symlink/junction、Git sh 与 `GIT_CONFIG_GLOBAL` 相关的测试夹具；纯 POSIX 的 tmux／Python 服务脚本、chmod 权限位、无 `#!/bin/sh` 的 Feishu 消费脚本等 24 条用例在 Windows 上显式 skip。`pnpm --filter dsh-windows-superagent test`：1442 passed / 24 skipped / 0 failed；typecheck、build 与 `npm pack` 全部通过。
+- **冲突取舍** — 0.4 源 `cordis.patch.yml` 把原型候选包 `@deepseek-ai/dsh-tool-web` / `@deepseek-ai/dsh-tool-fs-search` 注册进主控与 legacy 主控 preset；release 快照有意不打包这两个候选包（`tests/bundle-patch.spec.ts` 原本就断言不注册），本次保持 release 取舍。`BOARD_PORT` 采用 release 的默认 `0`，不恢复源里的固定 `8916`。完整取舍、测试基线与证据见本次发布报告。
+
+## 看板 0.4 适配明细（2026-12-19—12-27，随 0.4.0 收录）
 
 **DSH 0.4 适配版：看板迁入内置侧栏并补齐加载、入口与刷新体验；微信 push window 关闭可分类重试；心跳会主动收口已失效工单。** 本段覆盖 `28a8026..cd9b7f1` 的 10 个提交。
 

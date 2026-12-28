@@ -191,6 +191,11 @@ beforeEach(async () => {
           const names = scope === preset ? [...inherited] : own ? [...inherited, ...sessionTools.keys()] : []
           return names.map(name => ({ name, description: `${name} tool` }))
         },
+        getAll: (scope?: object) => {
+          const own = scope === agents.get(sessionId) || scope === undefined
+          const names = scope === preset ? [...inherited] : own ? [...inherited, ...sessionTools.keys()] : []
+          return names.map(name => ({ name, description: `${name} tool` }))
+        },
         guard: vi.fn((check: Guard) => { guards.set(sessionId, check); allGuards.set(sessionId, [...allGuards.get(sessionId) ?? [], check]); return () => {} }) })
       agentCtx.reflect.provide('skills', { register: () => () => {} })
       agentCtx.reflect.provide('systemPrompt', { section: (spec: Section) => { sections.set(sessionId, spec); return () => {} } })
@@ -1069,7 +1074,7 @@ it('passes team text with template braces to every Session literally, without re
   const { sessionId } = await acceptedTicket()
   for (const id of [runtime.masterId, sessionId]) {
     const section = sections.get(id)!
-    const text = renderPrompt({ sections: [{ name: section.name, text: section.text({}), interpolate: section.interpolate }], contexts: [], tools: [], variables: {} })
+    const text = renderPrompt({ sections: [{ name: section.name, text: section.text({}), interpolate: section.interpolate, order: 0 }], contexts: [], tools: [], variables: {}, systemUpdates: () => [] })
     expect(text).toContain(delivery)
   }
 })
@@ -1169,6 +1174,20 @@ it('shows a failed reply as a problem with its attempts, an error of the reply e
   runtime.outbox.withdraw('stuck')
   expect([outgoing(), runtime.health.reply, runtime.effects.pending('reply', 'stuck')])
     .toEqual([[], expect.objectContaining({ state: 'ready', detail: 'Nothing waiting' }), false])
+})
+
+it('marks a still-pending orchestrator_reply as not delivered, with its retry count and last error', async () => {
+  const { ticket, sessionId } = await acceptedTicket()
+  await runTool(sessionId, 'orchestrator_report', { state: 'dropped', summary: 'could not reproduce' })
+  vi.spyOn(Commands.prototype, 'lark').mockRejectedValue(new Error('iLink sendMessage ret=-2 prepare failed'))
+  const pending = await runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'result', text: '没有复现，先记下。' })
+  expect(pending).toMatchObject({ status: 'pending', delivered: false, note: '尚未送达，重试中', attempts: 1, last_error: expect.stringContaining('prepare failed') })
+  expect(pending).not.toHaveProperty('delivered', true)
+
+  vi.mocked(Commands.prototype.lark).mockResolvedValue({})
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5000 })
+  try { await runtime.sendReplies() } finally { vi.useRealTimers() }
+  expect(await runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'result', text: '没有复现，先记下。' })).toEqual({ status: 'sent' })
 })
 
 describe('the order of a Ticket\'s messages to one conversation', () => {

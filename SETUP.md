@@ -8,10 +8,10 @@ it with you: *“Read SETUP.md in packages/dsh-windows-superagent and set up dsh
 
 ## Prerequisites
 
-- **DeepSeek Harness 0.2+** with the `dsh` CLI on `PATH`
+- **DeepSeek Harness 0.4+** with the `dsh` CLI on `PATH` (tested on `0.4.0-alpha.1`)
   (default Windows location:
   `C:\Users\<you>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`).
-- **Node.js ≥ 18** and **pnpm**.
+- **Node.js ≥ 22.19** (or 24+) and **pnpm**.
 - A **GitHub account for the agent** (a personal access token with repo scope) and, if you
   want the chat channels, a **Feishu** app and/or a **WeChat iLink bot**.
 - A **dedicated OS account** is recommended if you care about command isolation — see the
@@ -50,7 +50,7 @@ settings UI / Source cards — see
 
 ## 中文速览
 
-1. 装好 **DSH 0.2+**、**Node ≥ 18**、**pnpm**，准备好 agent 用的 GitHub 账户（以及可选的飞书/微信通道）。
+1. 装好 **DSH 0.4+**（实测 `0.4.0-alpha.1`）、**Node ≥ 22.19**（或 24+）、**pnpm**，准备好 agent 用的 GitHub 账户（以及可选的飞书/微信通道）。
 2. 仓库根执行 `pnpm install`，再 `pnpm --filter dsh-windows-superagent check`、`pnpm --filter dsh-windows-superagent-board build`。
 3. 建专用 profile（`dsh superagent --from-default-profile web`），用
    `scripts\install-windows.ps1 -Profile <name>` 挂载（先 `-DryRun` 看一眼）。

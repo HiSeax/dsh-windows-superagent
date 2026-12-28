@@ -510,7 +510,7 @@ export class Sessions {
   private hasTeammateReport(agent: Agent): boolean {
     try {
       const scope = scopeOf(agent.ctx)
-      return agent.ctx.tools.schemas(scope).some(tool => tool.name === 'orchestrator_team_report')
+      return agent.ctx.tools.getAll(scope).some(tool => tool.name === 'orchestrator_team_report')
     } catch {
       return agent.ctx.tools.get('orchestrator_team_report', scopeOf(agent.ctx)) !== undefined
     }

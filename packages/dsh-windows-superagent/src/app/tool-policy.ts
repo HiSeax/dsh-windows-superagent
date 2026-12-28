@@ -91,12 +91,12 @@ export class ToolPolicy extends Service {
   }
   async catalog(): Promise<ToolCatalogView> {
     const scopes: { source: ToolSource; schemas: readonly { name: string; description?: string }[] }[] = [
-      { source: 'global', schemas: this.ctx.tools.schemas() },
+      { source: 'global', schemas: this.ctx.tools.getAll() },
     ]
     const presets = [['dsh-windows-superagent-router', 'preset'], ['dsh-windows-superagent-worker', 'preset']] as const
     for (const [id, source] of presets) {
       const lease = await this.presets.acquireScope(id)
-      try { scopes.push({ source, schemas: this.ctx.tools.schemas(lease.key) }) }
+      try { scopes.push({ source, schemas: this.ctx.tools.getAll(lease.key) }) }
       finally { await lease[Symbol.asyncDispose]() }
     }
     return { tools: catalogTools(scopes, this.defaults()), mandatory: MANDATORY_TOOLS, defaults: this.defaults() }
