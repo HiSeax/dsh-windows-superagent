@@ -1,384 +1,185 @@
-# dsh-windows-superagent (release snapshot)
+<p align="center"><a href="README.md">简体中文</a> | <strong>English</strong></p>
 
-> **Research prototype for reference only — not an official DeepSeek product.** This
-> code grew out of day-to-day development work, with much of the engineering done by
-> coding agents. Treat it as research code, not production-ready software. Review and
-> adapt it before using it in your own environment. It is derived from the upstream
-> research prototype and is **not** identical to the internal version or to the
-> implementation described in *Exploring Super-agent Design: Towards a More
-> Autonomous Agent System*.
->
-> 中文文档：**[README.md](README.md)**
+<div align="center">
+  <img src="docs/assets/readme-hero.en.png" alt="dsh-windows-superagent — Get the work done. Keep your attention." width="100%">
+</div>
 
-`dsh-windows-superagent` is a **proactive coding agent for one GitHub repository**, packaged as
-a bundle for [DeepSeek Harness](https://www.deepseek.com/en/harness/) **0.4+**. It listens
-to GitHub and, optionally, Feishu, a local DSH Session, or a personal WeChat account
-through its iLink bot. When someone allowed asks the agent for work, it opens a work item
-(a **ticket**), works on it in its own agent session and directory, and answers in the
-original conversation — for example with a pull request. A web **board** shows what needs
-a person.
+<p align="center">
+  <a href="https://github.com/HiSeax/dsh-windows-superagent/releases/tag/v0.4.1"><img alt="version v0.4.1" src="https://img.shields.io/badge/version-v0.4.1-1f6feb?style=flat-square"></a>
+  <a href="#tests-and-compatibility"><img alt="DSH ^0.4.0-alpha.1, tested on 0.4.0-rc.1" src="https://img.shields.io/badge/DSH-%5E0.4.0--alpha.1%20%C2%B7%20rc.1%20tested-2da44e?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3fb950?style=flat-square"></a>
+  <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/HiSeax__dsh-windows-superagent--packages-dsh-windows-superagent.yml"><img alt="listed in awesome-dsh-plugin" src="https://img.shields.io/badge/awesome--dsh--plugin-listed-ff9f1c?style=flat-square"></a>
+</p>
 
-The working principle: **take as little human attention as possible, and give as much
-value as possible.** It acts only when asked, or when a rule the team wrote allows it, and
-it speaks only when someone must act or can use a result.
+<p align="center"><a href="#install">Install</a> · <a href="#screenshots">Screenshots</a> · <a href="#how-it-works-one-message-five-steps">How it works</a> · <a href="#safety-boundaries">Safety boundaries</a> · <a href="CHANGELOG.md">Changelog</a></p>
+
+> **Research prototype · not an official DeepSeek product · MIT.** Built in the open from day-to-day development work and coding agents. Review it before use.
 
 ---
 
-## Relationship to DeepSeek Harness (official DSH)
+**dsh-windows-superagent** is a third-party plugin for Windows and [DeepSeek Harness](https://www.deepseek.com/en/harness/): a **ticket-based proactive coding team**. One message arrives and five things happen — `Source → Eval → Ticket → Executor → Report`. It acts only within the granted scope, and speaks only when there is a result or a person is genuinely needed. Since 0.4.1 the board is bundled in the same package: one install gives you both the `Superagent` and **看板 (Board)** entries.
 
-**What DSH is.** [DeepSeek Harness](https://www.deepseek.com/en/harness/) is the **host
-platform**: the desktop/web shell, Sessions (the agent runtime and its tool sandbox), the
-plugin system (bundles, client plugins, agent presets, personas), the profile/cordis
-configuration mechanism, the UI slot API that lets a plugin add sidebar entries and main
-panels, and the MCP client. DSH is a separate product and is **not** included in this
-repository.
+> Most people use DeepSeek to chat, write code and look things up. This plugin is here to **get the work done** — while taking as little of your attention as possible. After all, attention is the most valuable asset.
 
-**What this repository is.** A **third-party plugin that runs on top of DSH**, with the
-board panel bundled in the same package since 0.4.1:
+## Highlights: the film's lines, the product's jobs
 
-- `packages/dsh-windows-superagent` — the orchestration plugin and the built-in board;
-- `packages/dsh-windows-superagent-board` — legacy standalone board from 0.4.0 and earlier
-  (do not install it with 0.4.1).
-
-It is **not a fork of DSH and does not replace DSH**. Without a DSH host it does not run.
-
-**What the official host provides vs. what this repository provides**
-
-| Provided by DSH (official) | Provided by this repository |
+| The line | What it is in the product |
 | --- | --- |
-| Host shell & web UI, Session runtime, tool sandbox | The orchestration logic: Sources → Eval → Ticket → Assignment → Report/Reply |
-| Plugin loading (bundle manifest, client bundle injection, slot registry) | The board panel (sidebar entry + main panel) |
-| Profile & `cordis.patch.yml` patch mechanism, profile `node_modules` resolution | Channel adapters: GitHub, Feishu, local DSH Session, WeChat (iLink bot) |
-| Agent presets / persona plugin, `tools.restrict` guard | The worker preset the Executors run under, and the team prompt sections |
-| Settings UI, MCP client | The **Policy**: admission table, accept modes (`off`/`observe`/`auto`), proactive rules, Mandates |
-| MCP client (mount your own MCP servers) | Service scripts: `scripts/dsh-windows-superagent.mjs`, `scripts/install-windows.ps1` |
+| **Get the work done.** | One request opens a **ticket** — its own session, directory, Mandate and thread subscription. When the work is done, **the result comes back to where you asked**. |
+| **Talk to the main session only.** | Team members do not talk to you directly: the main session dispatches work and gathers the reports. When a member finishes or needs a decision, the main session **knows immediately** — results and decisions steer into its current turn; routine progress queues. |
+| **Look first. Then automate.** | Accept modes with judgment: `off` / `observe` (the default — records *would-accept* only) / `auto` (acts only on a matching rule). |
+| **Who is working — blocked where — who needs to step in.** | The side board says it at a glance: the lead in the centre, the team split left and right, tickets in three paged columns. |
+| **Ask from wherever you work.** | WeChat iLink Bot (QR login), GitHub (optional, local git fallback), Feishu, a local DSH Session. **The result comes back to the same place you asked.** |
+| **Windows native.** | No WSL, no tmux, no console flashes: drive/UNC paths, `PATHEXT`, `pwsh`, `windowsHide`, PID identity checks. |
+| **Pick what a role can touch.** | Settings → Role tools: per-item tool checkboxes for the main session and for members, no privilege growth by default; the mandatory-report tool always stays on. |
+| **Watchdog (optional tool).** | Truncates a session log only above **30 MiB** — non-surface history only, the current context stays intact; three-layer validation with automatic `.bak` rollback. Ships in `tools/`, deploy it yourself. |
 
-**Version compatibility (measured on this machine).** Tested against **DSH
-`0.4.0-alpha.1`**. This package declares `engines.dsh` `^0.4.0-alpha.1`.
-`scripts/install-windows.ps1` still refuses a `dsh` older than **0.2** (0.1.x has
-no `--profile`), but the plugin itself requires 0.4.0-alpha.1. A DSH upgrade can break:
+## How it works: one message, five steps
 
-- the board's client bundle (it injects `@deepseek-ai/dsh-client-*` modules and filters
-  `worker-*` sessions through the `sessions` service's `list` store shape and the
-  `session:worker-*` row key — both fail **open**, so a host change makes worker rows
-  reappear rather than breaking the list);
-- the bundle's client `inject` list if the host renames those client packages;
-- the worker preset if the preset/persona plugin ids change.
+| Step | In one line |
+| --- | --- |
+| **Source** | Hear where you asked — GitHub, Feishu, WeChat, a local DSH Session |
+| **Eval** | Decide whether to act: the admission table and the Policy gate admit an explicit request, or a matching rule |
+| **Ticket** | If yes, open a ticket: own session, own directory, Mandate, thread subscriptions — accepted atomically |
+| **Executor** | Hand it to the team: worker sessions can spawn members; every member reports only to the main session |
+| **Report** | Bring the result back: acknowledgment / answer / result / attention — only when a rule allows it |
 
-After upgrading DSH, re-run `pnpm --filter dsh-windows-superagent check`.
-
-**Dependency boundary.** This repository **does not modify any official DSH file**. It
-attaches only through:
-
-1. an `insert` / `config` block in a **profile's** `cordis.patch.yml`;
-2. a **junction** under the profile's `node_modules` pointing at the package directory
-   (created for you by `dsh plugin --profile <profile> add "link:<path>"`);
-3. values you fill in Settings or the profile (e.g. `stateDir`).
-
-Uninstall = remove the insert rows, delete the junctions, delete the profile directory.
-
----
+- **Eval**: a listed person addressing the agent is an explicit request; other messages go through the admission table and the accept mode.
+- **Ticket**: its own session (`worker-<ticketId>`) and directory; only a person can settle a `blocked` item.
+- **Report**: acknowledgment, answer, result, attention — each enabled by the rule that allows it. See [`docs/concepts.md`](docs/concepts.md).
 
 ## Screenshots
 
-All board screenshots come from an **isolated demo instance** (separate profile, separate
-port, temporary `stateDir`) running **fabricated** data — fictional teammates, fictional
-tickets, no credentials, no real project names.
+The board images are captured from the **actual `assets/board/` page shipped in 0.4.1, fed by an isolated local synthetic-data demo endpoint** (headless Chrome; no live DSH, profile or `stateDir` involved; 9 fictional members + lead, 26 fictional tickets — no real data; the team image has a title treatment). The WeChat and Grill images are **synthetic demo panels** (redrawn, desensitized, not a real WeChat screen) with no real chats, accounts, credentials or internal paths. **Click any image for the 1600×1000 original.**
 
-| Board overview — team at work and ticket spread | Ticket detail — mandate, assignment, report |
-| --- | --- |
-| ![Board overview](docs/screenshots/board-overview.png) | ![Ticket detail](docs/screenshots/board-ticket-card.png) |
+| Board · Overview | Board · Team |
+| :---: | :---: |
+| [![Board overview: 9 members, the lead and three ticket columns](docs/screenshots/readme/board-overview.webp)](docs/screenshots/readme/board-overview.webp) | [![Team: lead centred, members split left and right](docs/screenshots/readme/board-teammates.webp)](docs/screenshots/readme/board-teammates.webp) |
+| **Who is working, blocked where, who needs to step in.**<br>9 members + lead; 26 tickets in 7 / 11 / 8 columns, paged within each. | **Lead centred, team split left and right.**<br>Every card shows role, state and current ticket. |
+| **Board · Ticket detail** | **Board · Needs a person** |
+| [![Ticket detail: state, owner, auth scope](docs/screenshots/readme/board-ticket-card.webp)](docs/screenshots/readme/board-ticket-card.webp) | [![Needs a person column: blocked tickets](docs/screenshots/readme/board-needs-person.webp)](docs/screenshots/readme/board-needs-person.webp) |
+| **Ticket detail — no transcript archaeology.**<br>State, owner, update time, ticket ID and auth scope are all on the card. | **Find what needs a person at a glance.**<br>The Needs-a-person column covers blocked, in-review and failed work; blocked rows are shown here. |
 
-| Teammates — who is working on what | Blocked / needs a person |
-| --- | --- |
-| ![Teammates](docs/screenshots/board-teammates.png) | ![Needs a person](docs/screenshots/board-needs-person.png) |
-
-### WeChat channel (real usage, sanitized)
-
-The board shots above are a demo instance with fabricated data. The next one is a
-**real** WeChat conversation through the iLink bot channel: a person asks for work in
-chat and the agent replies with its plan in the same chat.
-
-![WeChat channel — a request in, a plan back](docs/screenshots/weixin-channel-demo.png)
-
-*Real usage screenshot. Cropped to the conversation bubbles only — the phone status bar,
-the app top bar (account / bot name) and the input bar are removed. No credentials,
-paths, phone numbers or personal names are visible.*
-
-### Grill question card (isolated instance, cropped and sanitized)
-
-The main Session ships the **grill skill**: it maps a plan or decision onto a question
-tree and puts each round of frontier questions into one `ask_user_question` call —
-rendered as the official question card: **clickable options, a free-input fallback, and
-a skip** control, with the recommended option first. The picked answer returns straight
-into the main Session's turn ("你选择了『选项甲』" below), so nobody has to re-type it.
-
-| Question card — options / free input / skip | Answer returned — the turn continues |
-| --- | --- |
-| ![Grill question card](docs/screenshots/grill-question-card.png) | ![Answer returned](docs/screenshots/grill-answer-returned.png) |
-
-*Captured on an isolated demo instance (its own profile, port and a rewired, isolated
-copy of the state); cropped to the conversation and card area, with the sidebar and the
-rest of the transcript removed — no internal project names. Executor (worker) sessions
-never receive the tool: only the main Session asks a person.*
-
-## What's in this repository
-
-```
-dsh-windows-superagent-release/
-├── README.md / README.en.md         bilingual overview (this file)
-├── LICENSE                          MIT, shared by both packages
-├── SETUP.md                         deployment walkthrough (start here)
-├── docs/
-│   ├── concepts.md                  the pipeline: eval → dispatch → ticket → teammate → report
-│   └── screenshots/                 demo-instance screenshots (fabricated data)
-├── examples/
-│   ├── profiles/desktop/cordis.patch.example.yml   sanitized profile mount example
-│   ├── policy.admission.example.md                 admission table, accept modes, rules
-│   └── walkthrough.md                              one message → one ticket → one PR
-├── tools/capture-demo-screenshots.mjs              reproduces docs/screenshots/*
-└── packages/
-    ├── dsh-windows-superagent/              the orchestrator plugin (Sources, Engine, Policy,
-    │                                prompts, executor, channels, docs 000–008, tests)
-    └── dsh-windows-superagent-board/        the read-only board panel (DSH 0.4 sidebar client plugin)
-```
-
-The two packages are independent DSH plugins. `dsh-windows-superagent-board` does not fork or
-replace `dsh-better-sidebar`; it registers its own sidebar entry and main panel.
-
-## Architecture: how it works
-
-![DSH Harness + Superagent full window (demo instance · fabricated data)](docs/screenshots/harness-full.png)
-
-*Left: session/plugin sidebar; centre: a conversation with the dispatcher and its rich-text
-receipt; right: the team board. Demo instance with **fabricated** data (sessions
-`demo-widgets` / `example-service`, teammates Atlas·Nova·Orion·Vega·Helios).*
-
-A message travels through five stages; see
-[`docs/concepts.md`](docs/concepts.md) and
-[`packages/dsh-windows-superagent/docs/`](packages/dsh-windows-superagent/docs/002-authorization.md).
-2. **Eval (the gate).** The gate checks the sender and the Source's **Policy**: a listed
-   person addressing the agent is an **explicit request**; other messages go through the
-   **admission table** and the **accept mode** (`off` / `observe` *(default)* / `auto`).
-3. **Dispatch.** The main Session routes explicit candidates with `orchestrator_route`.
-   **Accept** creates, atomically, a **Ticket**, its **Mandate**, **Subscriptions**, the
-   first **Assignment**, and an acknowledgement reply.
-4. **Ticket → Executor → Teammates.** Each Ticket gets its own Executor Session
-   (`worker-<ticketId>`) and directory; it can spawn **teammate** sub-sessions. A question
-   for a person marks the Ticket `blocked`.
-5. **Report / Reply.** The channel writes an **acknowledgement**, an **answer**, a
-   **result**, or an **attention** message — each only by the rule that allows it.
-
-See [`docs/concepts.md`](docs/concepts.md) and
-[`packages/dsh-windows-superagent/docs/`](packages/dsh-windows-superagent/docs/002-authorization.md).
-
-## How this differs from the official baseline
-
-The honest baselines are (a) **DSH 0.2 base** — the host, which has no proactive
-orchestration — and (b) **the upstream research prototype**
-([`vHao11/dsh-windows-superagent@windows-adapt`](https://github.com/vHao11/dsh-windows-superagent/tree/windows-adapt)),
-Unix-only in practice. What this release adds:
-
-| Area | Baseline | This release |
-| --- | --- | --- |
-| Proactive orchestration | None in the host | Source → Eval → Ticket → Executor → Report pipeline, policy-gated accept |
-| Operating system | Unix-only in practice (`fcntl`, `tmux`, `#!/bin/sh` shims, `bash` tool, `/…`-only paths) | **Windows adaptation**: drive/UNC paths, `PATHEXT`, `pwsh` shell tool, `windowsHide`, case-insensitive paths, `waitForStateLock()`, tmux/fcntl-free service manager, `install-windows.ps1` |
-| Service lifecycle on Windows | tmux-based | PID identity check before `taskkill /T /F` (fail-closed), DSH ≥ 0.2 gate, explicit-profiles-only installer |
-| Channels | GitHub + Feishu | GitHub, Feishu, **local DSH Session**, **WeChat via iLink bot** |
-| Human surface | Terminal / logs | **Board panel** in the DSH sidebar; the **grill question card** (official `ask_user_question`) in the main Session |
-| Authorization | Ad-hoc allow-lists | Versioned **Policy** with admission table, accept modes, rules, Mandates |
-| Assessment tooling | — | **Eval toolchain** with recorded decisions and re-queue on Policy change |
-| Packaging | Research checkout | Monorepo release snapshot with sanitized examples and bilingual docs |
-
-## Why you might pick this (and the pain it removes)
-
-| Capability | Pain it removes |
-| --- | --- |
-| **Windows-friendly** | Runs on a normal Windows workstation without WSL. Pain removed: "it installs on Windows and then fails at runtime". |
-| **WeChat (iLink bot) channel** | Work arrives in chat; results come back in the same chat. Pain removed: copy-pasting between chat and terminal. |
-| **Board panel** | Long-running agent work is invisible. Pain removed: "what is the agent doing right now?" |
-| **Ticket / dispatch / report orchestration** | Each ticket has its own session, directory, Mandate and thread subscriptions. Pain removed: "which conversation owned this change?" |
-| **Policy-gated accept** | `observe` records *would accept* without acting; `auto` acts only on a matching rule. Pain removed: "why did it do that?" |
-| **Eval toolchain** | Every assessment judges each enabled rule once; decisions are recorded. Pain removed: no audit trail for proactive actions. |
-
-## When to use it — and when not to
-
-**Good fit:** one repository and one team; a channel people already use; you want branches
-and pull requests answered in the same conversation; you will review `observe` decisions
-before `auto`; Windows + DSH 0.4+.
-
-**Not a good fit:** you want a polished supported product; you need multi-repo
-orchestration; you cannot accept that worker sessions run commands as your OS user, or
-that on Windows `blockedCommands` is not enforced for workers.
-
-## What's new in 0.4.1
-
-**The board is now bundled into `dsh-windows-superagent`.** One install provides both
-Superagent and the board; 0.4.1 contains everything from v0.4.0 and the board is on by
-default. Upgrades from v0.4.0 are direct. If you previously installed the standalone
-`dsh-windows-superagent-board` package, remove it and its manual `superagent-board` row
-first. See the [0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md).
+| WeChat channel · demo panel | Grill question card · demo panel |
+| :---: | :---: |
+| [![WeChat channel: ask from wherever you work](docs/screenshots/readme/weixin-channel-demo.webp)](docs/screenshots/readme/weixin-channel-demo.webp) | [![Grill question card: ask first, then start](docs/screenshots/readme/grill-question-card.webp)](docs/screenshots/readme/grill-question-card.webp) |
+| **Ask from wherever you work.**<br>WeChat via iLink Bot; the result comes back to the same thread. Synthetic dialogue, not a real WeChat screen. | **Ask clearly, then start.**<br>Recommended option first, free input or skip; the pick returns straight to the main session's turn. |
 
 ## Install
 
-Prerequisites: **DSH 0.4+** (tested on `0.4.0-alpha.1`) with the `dsh` CLI, **Node.js ≥ 22.19** (or 24+),
-**pnpm**, **git**, and a **GitHub account for the agent** (a token with repo scope).
+Requirements: **Windows + DSH 0.4+** (`engines.dsh ^0.4.0-alpha.1`; **tested on DSH 0.4.0-rc.1**), Node.js `^22.19.0 || >=24.0.0`.
+
+### Option 1: DSH plugin marketplace (recommended)
+
+In DSH open **Plugins → Plugin marketplace**, search for **`dsh-windows-superagent`** and install. The listing is in [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/HiSeax__dsh-windows-superagent--packages-dsh-windows-superagent.yml) ([PR #27407](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/27407), merged; its tarball points to v0.4.1).
+
+### Option 2: official release tgz
+
+The asset in the [v0.4.1 release](https://github.com/HiSeax/dsh-windows-superagent/releases/tag/v0.4.1): [`dsh-windows-superagent-0.4.1.tgz`](https://github.com/HiSeax/dsh-windows-superagent/releases/download/v0.4.1/dsh-windows-superagent-0.4.1.tgz) (478,255 B)<br>
+**SHA-256: `0ce9ff50150d7234c868dc09fba3ef4e71988c3e8107cdbfacbd996efd1e6f38`**
 
 ```powershell
-# 1) clone and build
-git clone https://github.com/HiSeax/dsh-windows-superagent.git dsh-windows-superagent-release
-cd dsh-windows-superagent-release
-pnpm install
-pnpm --filter dsh-windows-superagent check                    # typecheck + vitest + build
-
-# 2) create a dedicated profile
-$dsh = "C:\Users\<you>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"
-& $dsh superagent --from-default-profile web
-
-# 3) mount the plugin (Superagent + built-in board) into that profile
-#    (this creates the node_modules junction and inserts the plugin rows)
-dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent"
-
-# 4) set stateDir (absolute Windows path) in
-#    <DSH_HOME>\profiles\superagent\cordis.patch.yml   →   config.stateDir
-#    sanitized example: examples/profiles/desktop/cordis.patch.example.yml
-
-# 5) start, then check
-node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs status --profile superagent   # 0 healthy / 1 down / 2 part failed / 3 waiting for setup
-node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  --profile superagent
+$tgz = "$env:TEMP\dsh-windows-superagent-0.4.1.tgz"
+Invoke-WebRequest "https://github.com/HiSeax/dsh-windows-superagent/releases/download/v0.4.1/dsh-windows-superagent-0.4.1.tgz" -OutFile $tgz
+(Get-FileHash $tgz -Algorithm SHA256).Hash
+# -> 0CE9FF50150D7234C868DC09FBA3EF4E71988C3E8107CDBFACBD996EFD1E6F38
+dsh plugin --profile superagent add $tgz
 ```
 
-`packages/dsh-windows-superagent/cordis.patch.yml` (the bundle layer) is what inserts the plugin
-rows; it also ships the GitHub Source enabled and the Feishu / local-Session / Weixin
-Sources **disabled** — enable the ones you use in your profile.
+### Upgrading from 0.4.0
 
-### The board panel (bundled since 0.4.1)
+Upgrade to 0.4.1 directly — configuration and `stateDir` data stay put. If you previously installed the standalone `dsh-windows-superagent-board`: run `dsh plugin --profile <profile> remove dsh-windows-superagent-board` and delete the hand-written `- id: superagent-board` row from the profile's `cordis.patch.yml` first. **Do not install the old board package alongside 0.4.1** — the board is built in. See the [0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md).
 
-Do not install `dsh-windows-superagent-board` alongside 0.4.1. The board is part of the
-`dsh-windows-superagent` bundle and is enabled by default: the sidebar shows both
-**Superagent** and **看板** (Board), and the start page has the board guide card and the
-right-side board tab. The panel remains at `/superagent-board/`. If you previously
-installed the standalone board, remove `dsh-windows-superagent-board` and the manual
-`- id: superagent-board` row first — see the
-[0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md).
+## Quick start
 
-### WeChat channel (iLink bot) — how to connect (quick QR scan)
+1. Install `dsh-windows-superagent` one of the ways above — this is the only package you need.
+2. In `<DSH_HOME>\profiles\<profile>\cordis.patch.yml`, set `stateDir` for the `dsh-windows-superagent` entry: **required, an absolute Windows path**.
+3. Reload or restart DSH when prompted; the sidebar shows **Superagent** and **看板** (Board); the board page lives at `/superagent-board/`.
+4. To let a channel in: enable its Source, add the sender to **Policy → allowed**, and stay in the default `observe` mode first; switch to `auto` only after reviewing the records.
 
-**Prerequisites:** a **personal WeChat account** and the **WeChat client 8.0.69 or newer**
-(for the phone-side scan). The iLink Bot side needs **no self-built app, no app id and no
-secret** — the login itself is established by scanning, and the plugin keeps the
-credentials locally.
+More: [SETUP.md](SETUP.md) · [profile example](examples/profiles/desktop/cordis.patch.example.yml) · [end-to-end walkthrough](examples/walkthrough.md)
 
-**Connection steps (QR binding, real mechanism)**
+## Safety boundaries
 
-1. Enable the `dsh-windows-superagent-weixin` entry in the profile's `cordis.patch.yml` and
-   **restart `dsh-windows-superagent`**.
-2. On first start the Source asks iLink for a **login QR code** and writes it to
-   `<stateDir>/weixin-qrcode.png` (with a `.txt` link file beside it); the `weixin` health
-   entry names both paths. The QR **expires after a couple of minutes** and is refreshed at
-   most three times.
-3. Scan it with **WeChat 8.0.69+** and confirm on the phone; the login is saved to
-   `<stateDir>/weixin-bot.json` (the **Login credentials file** field, configurable) and the
-   bot appears in your WeChat chat list (renamable, pinnable).
-4. **Verify:** send one message from that WeChat account to the bot — the `weixin` /
-   `weixin-poll` health entries flip from “waiting for scan” to “saved login”, and the reply
-   arrives in the same chat. The channel is now live.
-5. Add the other side's **wxid** (shown in the Trigger) to the Weixin allowed list under
-   **Policy** — until then an incoming message is not admitted.
-6. To log in again, point **Login credentials file** at another file and restart; a stale
-   token (`ret`/`errcode` `-14`) makes the plugin move the old file aside
-   (`*.expired-<time>`) and request a new QR by itself.
+- **Inbound is off by default.** A fresh install only enables the `github` Source (its allowed list starts empty); the `weixin` / `feishu` / `local` Sources ship `disabled: true`; every allow-list starts empty; accept mode defaults to `observe` — it records would-accept and accepts nothing. A fresh install accepts no inbound channel message that drives work.
+- **Look before you automate.** Explicit requests work in every mode; a proactive accept needs at least one matching rule. The **Eval view in the Superagent panel** shows every assessment, including what observe would have accepted.
+- **Only within the granted scope.** Each ticket carries a Mandate (its scope) and thread subscriptions; members report to the main session; only a person can settle a `blocked` item.
+- **Known Windows boundary.** Workers run commands as your OS user, and `blockedCommands` is **not enforced for workers on Windows**. If command isolation matters, use a dedicated OS account plus the agent's own GitHub account (see [WINDOWS-ADAPT.md](packages/dsh-windows-superagent/WINDOWS-ADAPT.md)).
+- **Research prototype.** May contain bugs; style and practices may be inconsistent. Not an official DeepSeek product — DSH is a separate product and is not included here.
 
-![iLink Bot login QR (expired · masked)](docs/screenshots/weixin-qr-binding.png)
+### Good fit / not a good fit
 
-*The login QR as it appears during binding (real binding screen). The QR is **expired and
-masked** — scanning this image does nothing; in real use it is live, lives only inside your
-own `<stateDir>`, and expires within minutes. No account names, tokens or phone numbers are
-shown.*
+**Good fit**: one repository and one team; a channel people already use; branches and PRs answered back in the same thread; willing to start in `observe` and move to `auto` after review; Windows + DSH 0.4+.<br>
+**Not a good fit**: a polished supported product; multi-repo orchestration; you cannot accept workers running commands as your OS user.
 
-**Push window (measured, not the documented 24 hours):** iLink only lets the bot push within
-a window after the person's **last** message. Measured, that window closed roughly an hour
-after the last inbound message, with `sendMessage` answering `ret=-2 errcode=0 prepare
-failed`; once the person wrote again, about ten queued replies went out within 2.5 minutes.
-So keep queued replies short-lived instead of hoarding them; a rejected send is recorded on
-the `weixin-send` health entry rather than dropped silently.
+### Dependency boundary and uninstall
 
-### WeChat-specific adaptations
+This plugin **does not modify any official DSH file**. It attaches only through the profile's `cordis.patch.yml`, a profile `node_modules` junction, and values you set in Settings/profile. To uninstall: `dsh plugin --profile <profile> remove dsh-windows-superagent`, then remove the insert/config rows you added for it; if the profile exists only for this plugin, delete the profile directory if desired. The DSH installation itself stays untouched.
 
-Implementation-level, one line per item: **the problem** and **where it lives**.
+## Architecture
 
-1. **Talk without opening a ticket** — Problem: a throwaway question in chat should get an answer, not a work item. Implementation: the message enters as a Trigger in `src/core/intake.ts` (`'stored' | 'duplicate' | 'filtered'`), Eval produces a candidate, and the main Session answers with `orchestrator_reply` (`src/app/tools/main.ts`) **without accepting a Ticket**; when a record is wanted, `attach` routes it into a ticket thread (subscription) and later replies follow that thread.
-2. **Images both ways** — Problem: send/receive pictures in chat. Implementation: **inbound** goes through `src/sources/weixin-media.ts` (AES-128-ECB decrypt, stored under `<stateDir>/weixin-media/` by content hash) with an `[Image: …]` reference, and the assessing model reads the stored file as an attachment; **outbound** `orchestrator_reply` takes up to **4** `attachments` with a `mime` hint for `image/png`, `image/jpeg`, `image/webp`, `image/gif` (`src/app/tools/main.ts:246-248`), bounded by **Image size limit** (10 MiB default), with prepare / upload / send stages behind `weixin-upload` and `weixin-send`.
-3. **Push window and quota** — Problem: iLink pushes are both time- and quota-limited. Implementation: `src/app/outbox.ts` enqueues each reply and records the receipt atomically (a message id enqueues once), retries with `[5s, 300s]` backoff, queues later messages behind an unresolved earlier one (reporting after `FAILURES_BEFORE_ERROR`), accumulates while the window is shut and **flushes when the person writes again** (measured ~10 replies / 2.5 min); settles as dropped only when the conversation is gone.
-4. **Long messages** — Problem: the protocol caps a single text. Implementation: `chunkText(text, limit=4000)` in `src/sources/weixin-bot.ts` (`TEXT_CHUNK = 4000`, aligned with CowAgent's Weixin channel) splits at paragraph/line boundaries and sends the pieces; `skills/dsh-windows-superagent-weixin/SKILL.md` additionally constrains replies to 3–6 short bullets.
-5. **QR login** — Problem: no app id/secret should be required. Implementation: `src/sources/weixin-qr.ts` renders the login QR as a PNG (+ link text) under `<stateDir>`; `weixin-bot.ts` keeps the login state machine and saves `<stateDir>/weixin-bot.json`; a stale token (`ret/errcode -14`, `isAuthError` in `weixin-api.ts`) moves the old file aside as `*.expired-<time>` and re-logs in under control.
-6. **wxid allowlist** — Problem: only authorised people are answered. Implementation: the Policy's `sources.weixin.allowed` (`allowedSender` / admission in `src/policy.ts`; read and written by `src/app/tools/main.ts`); messages from anyone else are not admitted by default.
-7. **Long poll and health entries** — Problem: there is no webhook, only long polling, so you need to see whether it is alive. Implementation: long poll in `src/sources/weixin-api.ts` (35 s margin over the server hold); `weixin-bot.ts` reports five health entries — `weixin` (login), `weixin-poll`, `weixin-send`, `weixin-upload`, `weixin-media`; measured, a failed poll recovers to ready in about 90 s, and the host keeps its own cursor so nothing is lost.
-8. **Idempotent dedupe** — Problem: re-delivery must not produce duplicate answers. Implementation: `src/core/intake.ts` dedupes by **trigger id** (returns `'duplicate'` when present; only `'stored'` triggers an Eval); `src/app/outbox.ts` dedupes by **message id** (`store.receipts.add` failing means it is not enqueued).
-9. **Chinese / formatting** — Problem: WeChat does not render Markdown; tables, bold and code blocks degrade into symbols. Implementation: replies follow the source language (Chinese in Chinese chats); `skills/dsh-windows-superagent-weixin/SKILL.md` requires short bullets and `1 / 2`-style choices instead of Markdown — a **prompt-level** constraint; there is no Markdown→rich-text converter in the code.
-
-### Verify the install
-
-```powershell
-node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs status --profile superagent   # expect 0
+```
+message ──► Source ──► Eval (Policy gate) ──► Ticket ──► Executor session ──► Report / Reply
+                         │                                  └─ teammate sub-sessions
+                         └─ accept, atomically: Ticket + Mandate + Subscription + first Assignment + acknowledgement
 ```
 
-- The one-time **panel URL** (with token) is printed to
-  `<stateDir>\.artifacts\dsh-windows-superagent-superagent-*.log`.
-- The DSH sidebar shows the **Superagent** entry and the **board** tab; the board page is
-  at `/superagent-board/`.
-- The orchestrator's health view reports its Sources (`github`, `feishu`, `local`,
-  `weixin`, `weixin-poll`, `weixin-send`).
+- **You talk to the main session only**: it dispatches the team, gathers the reports, and answers in one place.
+- **Sources**: GitHub, Feishu, a local DSH Session, WeChat (iLink Bot).
+- **Policy**: admission table, accept modes, proactive rules, Mandates.
+- More: [`docs/concepts.md`](docs/concepts.md) · [`packages/dsh-windows-superagent/docs/002-authorization.md`](packages/dsh-windows-superagent/docs/002-authorization.md)
 
-### Common pitfalls
+## Repository layout
 
-| Symptom | Cause / fix |
+```
+.
+├── README.md / README.en.md / CHANGELOG.md
+├── docs/
+│   ├── assets/readme-hero.{zh,en}.png         header banners
+│   ├── screenshots/readme/*.webp              six 16:10 demo images used here (1600×1000)
+│   ├── concepts.md · RELEASE-NOTES-0.4.1.md · …
+├── examples/                                   profile example / policy example / walkthrough
+├── packages/
+│   ├── dsh-windows-superagent/                 the only plugin to install: orchestration + bundled board
+│   │   ├── assets/board/                       the board UI bundled since 0.4.1
+│   │   ├── src/ · tests/ · docs/               000–008 design docs and tests
+│   │   └── scripts/
+│   └── dsh-windows-superagent-board/            legacy standalone board (0.4.0 and earlier) — don't install on 0.4.1
+└── tools/                                      watchdog / session-log maintenance scripts (optional, deploy yourself)
+```
+
+## Tests and compatibility
+
+| Item | Value |
 | --- | --- |
-| Plugin refuses to start | `stateDir` missing — it is required and must be an **absolute** path. |
-| "same directory, one host" | A `stateDir` can only be served by one DSH host at a time. |
-| Console windows flash on Windows | Fixed by `windowsHide: true` in this release; if you see flashes you are on the upstream build. |
-| `blockedCommands` ignored for workers | Known Windows limitation — the worker shim is a `#!/bin/sh` script. Use a dedicated OS account and the agent's own GitHub account. |
-| Editing the wrong profile breaks the host | Restore from the sibling `cordis.patch.yml.bak-*`, or remove the `insert` rows you added; worst case delete the profile directory and recreate it. |
-| Junction points nowhere | The junction target must exist and be a local path — do not use a network drive. |
-| A copied state dir stays `setupPending` / `agentCliSignedOut`; a replica answers `/board.json` with another deployment's data | See **[docs/ops-notes.md](docs/ops-notes.md)** — the copied settings still name the original `worker-bin` CLI shim, and `DSH_SUPERAGENT_BOARD_PORT` is read by both the orchestrator and the board panel. |
+| Package | `dsh-windows-superagent@0.4.1` — single package, board included |
+| DSH compatibility | `engines.dsh: ^0.4.0-alpha.1`; validated on 0.4.0-alpha.1, **tested on DSH 0.4.0-rc.1** |
+| Node | `^22.19.0 || >=24.0.0` |
+| Check | `pnpm --filter dsh-windows-superagent check` (typecheck + vitest + build) |
 
-## Configuration reference
+- This 0.4.1 release was exercised in a live DSH 0.4.0-rc.1 host: the plugin loaded and registered correctly.
+- Some upstream tests fail on Windows by construction (symlinks, `chmod`, tmux service-script specs); see [`WINDOWS-ADAPT.md`](packages/dsh-windows-superagent/WINDOWS-ADAPT.md).
+- Full history: [CHANGELOG.md](CHANGELOG.md) · [0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md) · [v0.4.1 GitHub Release](https://github.com/HiSeax/dsh-windows-superagent/releases/tag/v0.4.1)
 
-| What | Where | Example |
-| --- | --- | --- |
-| Plugin mount, `stateDir`, heartbeat, projects, channels | `<DSH_HOME>\profiles\<profile>\cordis.patch.yml` | [`examples/profiles/desktop/cordis.patch.example.yml`](examples/profiles/desktop/cordis.patch.example.yml) |
-| Admission table, accept mode, proactive rules | orchestrator Policy (Settings schemas / Source cards) | [`examples/policy.admission.example.md`](examples/policy.admission.example.md) |
-| Executor environment | per Assignment | `DSH_SUPERAGENT_DIR`, `DSH_SUPERAGENT_NAME`, `DSH_SUPERAGENT_TICKET`, `DSH_SUPERAGENT_BLOCKED_COMMANDS` |
-| Heartbeat | plugin `config.heartbeat` | `enabled`, `intervalMinutes`, `activeFrom`, `activeTo`, `brief` |
+## Docs and updates
 
-## Skills
+- [SETUP.md](SETUP.md) — deployment and configuration
+- [docs/concepts.md](docs/concepts.md) — Source → Eval → Ticket → Executor → Report
+- [docs/006-deployment.md](packages/dsh-windows-superagent/docs/006-deployment.md) — channel operations: WeChat login, push window, images, long messages, health entries
+- [docs/ops-notes.md](docs/ops-notes.md) — copied state, ports and common operations issues
+- [packages/dsh-windows-superagent/docs/](packages/dsh-windows-superagent/docs/) — 000–008 design docs
+- [CHANGELOG.md](CHANGELOG.md) — full history
+- [0.4.1 release notes](docs/RELEASE-NOTES-0.4.1.md) — the board is bundled
 
-The orchestrator works with **any DSH skill library** — it neither ships nor requires a
-particular set of skills; point your DSH profile at whichever skills you already use.
+## Acknowledgements
 
-The one exception is the bundled **`dsh-windows-superagent-grill`** (shipped with the package and
-registered in every session): the asking protocol of a grill interview — a question
-tree, frontier rounds, the recommended option first, the free-input fallback kept open,
-and facts looked up rather than asked. It pairs with `ask_user_question` in the main
-Session only.
+- [DeepSeek Harness](https://www.deepseek.com/en/harness/) for the DSH host, Session runtime and plugin APIs.
+- The authors of the upstream research prototype and everyone who worked on the early Windows adaptation, on whose work and experience this release is based.
+- Everyone who tried it, filed a problem or sent feedback.
 
-## Development
+## License and disclaimer
 
-```powershell
-pnpm --filter dsh-windows-superagent check
-```
-
-Some upstream tests are environment-bound on Windows (symlinks, `chmod`, the tmux-based
-service-script spec) and fail there by construction — see
-[`packages/dsh-windows-superagent/WINDOWS-ADAPT.md`](packages/dsh-windows-superagent/WINDOWS-ADAPT.md).
-
-## Disclaimer and license
-
-- **Research prototype, reference only.** May contain bugs; style and practices may be
-  inconsistent. Not identical to any internal version.
-- **Not an official DeepSeek product.** DeepSeek Harness is a separate product and is
-  **not** included here.
-- **Fabricated demo data.** All board screenshots use fictional teammates, tickets and
-  projects. The WeChat screenshot is a real conversation, cropped and sanitized.
-- License: **MIT** for the plugin and the legacy board package — see [`LICENSE`](LICENSE). Third-party dependencies
-  carry their own licenses.
+- **Research prototype**; may contain bugs; style and practices may be inconsistent; not identical to any internal version.
+- **Not an official DeepSeek product**; DSH is a separate product and is not included in this repository.
+- Screenshots: the board is an isolated demo instance with fictional data; WeChat and Grill are synthetic demo panels with no real data.
+- MIT license — see [LICENSE](LICENSE).

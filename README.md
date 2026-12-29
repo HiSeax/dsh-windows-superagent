@@ -1,194 +1,185 @@
-# dsh-windows-superagent
+<p align="center"><strong>简体中文</strong> | <a href="README.en.md">English</a></p>
 
-**在 Windows 上跑、以工单为单位、可审核的主动式编码 agent——作为 DSH 插件分发。**
+<div align="center">
+  <img src="docs/assets/readme-hero.zh.png" alt="dsh-windows-superagent — 把活干完，少占你的注意力" width="100%">
+</div>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.4.0--alpha.1%20tested-informational)](SETUP.md)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20no%20WSL-lightgrey)](#windows-适配)
+<p align="center">
+  <a href="https://github.com/HiSeax/dsh-windows-superagent/releases/tag/v0.4.1"><img alt="version v0.4.1" src="https://img.shields.io/badge/version-v0.4.1-1f6feb?style=flat-square"></a>
+  <a href="#测试与兼容性"><img alt="DSH ^0.4.0-alpha.1, tested on 0.4.0-rc.1" src="https://img.shields.io/badge/DSH-%5E0.4.0--alpha.1%20%C2%B7%20rc.1%20tested-2da44e?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3fb950?style=flat-square"></a>
+  <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/HiSeax__dsh-windows-superagent--packages-dsh-windows-superagent.yml"><img alt="listed in awesome-dsh-plugin" src="https://img.shields.io/badge/awesome--dsh--plugin-listed-ff9f1c?style=flat-square"></a>
+</p>
 
-> 研究原型，非 DeepSeek 官方产品。由日常开发工作与编码 agent 共同产出，用前请自评。英文：[README.en.md](README.en.md)
+<p align="center"><a href="#安装">安装</a> · <a href="#截图">截图</a> · <a href="#核心流程一条消息进来它做五件事">核心流程</a> · <a href="#安全边界">安全边界</a> · <a href="CHANGELOG.md">更新日志</a></p>
+
+> **研究原型 · 非 DeepSeek 官方产品 · MIT。** 由日常开发工作与编码 agent 共同产出，用前请自评。
 
 ---
 
-## 这是什么
+**dsh-windows-superagent** 是跑在 Windows + [DeepSeek Harness](https://www.deepseek.com/en/harness/) 上的第三方插件：一个**以工单为单位的主动式编码团队**。一条消息进来，它做五件事——`Source → Eval → Ticket → Executor → Report`。授权范围内才动手；有结果，或确实需要人时才说话。0.4.1 起，看板已并入同一个包：安装一个插件，同时得到 `Superagent` 与 `看板` 两个入口。
 
-一个跑在 [DeepSeek Harness](https://www.deepseek.com/en/harness/)（下称 DSH）之上的第三方插件（0.4.1 起看板已并入同一包）：
+> 大多数人用 DeepSeek：聊天、写代码、查资料。这个插件，**它能替你把活干完**——并且**尽可能少占人的注意力**。毕竟，注意力是最宝贵的资产。
 
-| 包 | 作用 |
+## 亮点：宣传片里的几句话，产品里的几件事
+
+| 一句话 | 在产品里是什么 |
 | --- | --- |
-| `packages/dsh-windows-superagent` | 编排 + 看板：监听通道 → 评估请求 → 开**工单** → 派给 worker 会话 → 回原对话答复；侧栏还有「看板」入口，看谁在干什么、哪些事卡在人这里 |
-| `packages/dsh-windows-superagent-board` | 0.4.0 及之前的独立看板旧包，仅作历史对照；0.4.1 起不要再安装 |
+| **把活干完。** | 派一个活，它开一张**工单**：独立会话、独立目录、Mandate 与线程订阅。做完了，**结果回到你问的地方**。 |
+| **只跟主控交流。** | 成员不直接找你：主控统一派活、统一汇总。成员交活，主控**立刻知道**——完成 / 需要你决定会 steer 进主控当前回合，普通进度照常 queue。 |
+| **先观察，再自动。** | 接单有分寸：`off` / `observe`（默认，只记 would-accept）/ `auto`（命中规则才开工）。 |
+| **谁在干 · 卡在哪 · 该谁介入。** | 侧边看板一眼看清：主控居中，团队左右分列；工单三列并排，各自翻页。 |
+| **你从哪儿问，都行。** | 微信 iLink Bot 扫码直连、GitHub（可选，本地 git 兜底）、飞书、本地 DSH 会话。**结果，都回到你问的那一处。** |
+| **Windows 原生。** | 不用 WSL，不要 tmux，不闪黑框：盘符 / UNC / PATHEXT / `pwsh` / `windowsHide` / PID 身份核验。 |
+| **能碰什么，自己勾。** | 设置 → 角色工具：主控与成员的工具逐项勾选，默认不扩权；强制回报工具始终保留。 |
+| **看门狗（可选工具）。** | 日志超过 **30 MiB** 才裁，只裁历史、当前上下文不动；改后三层校验，失败自动从 `.bak` 回滚。随仓库 `tools/` 提供，需自行部署。 |
 
-一条消息进来，它做五件事：**Source → Eval → Ticket → Executor → Report**。
-授权范围内才动手，有结果或确实需要人时才说话。
+## 核心流程：一条消息进来，它做五件事
 
-## 能干什么
-
-| 能力 | 用户得到什么 |
+| 步骤 | 一句话 |
 | --- | --- |
-| **GitHub 可选**（0.2.6） | 不配 GitHub 也能开工：本地 `git` 仓库兜底，缺目录自动 `git init`；配了但探测失败只在面板提示，不阻塞启动 |
-| **工单式编排** | 每个工单有自己的会话、目录、Mandate 与线程订阅——改动归哪个对话负责一清二楚 |
-| **策略化 accept** | `off` / `observe`（默认，只记 would-accept）/ `auto`（命中规则才动手） |
-| **看板** | agent 在干嘛、卡在哪、哪些要人处理，一个页面看完 |
-| **通道** | GitHub、飞书、本地 DSH 会话、个人微信（iLink Bot，扫码登录） |
-| **选择卡 100 秒超时**（0.2.6） | 无人应答的提问不再无限阻塞会话与消息队列 |
-| **Windows 原生** | 盘符/UNC 路径、`pwsh`、`windowsHide`、无 tmux/fcntl，不需要 WSL |
+| **Source** | 听见你在哪问——GitHub、飞书、微信、本地 DSH 会话 |
+| **Eval** | 先判断：该不该动。准入表 + Policy 闸门；只有明确请求，或命中规则，才放行 |
+| **Ticket** | 该动，就开一张工单：独立会话、独立目录、Mandate、线程订阅，一次原子落地 |
+| **Executor** | 派给成员，各干各的活：worker 会话可再拆分成员；所有成员只向主控汇报 |
+| **Report** | 有结果，回你问的地方：确认 / 答复 / 结果 / 需要关注；不是每条消息都值得开口 |
 
-## 适用与不适用
+- **Eval**：在名单上且点名 agent = 显式请求；其他消息走准入表与 accept 模式。
+- **工单**：独立会话（`worker-<ticketId>`）与目录；只有人能定的事标 `blocked`。
+- **回报**：确认 / 答复 / 结果 / 需要关注——每条都由规则授权。细节见 [`docs/concepts.md`](docs/concepts.md)。
 
-**适用**：一个仓库一个团队；大家已在某个通道里；要开分支开 PR 并回原对话汇报；愿意先 `observe` 再开 `auto`；Windows + DSH 0.4+。
+## 截图
 
-**不适用**：要打磨好的成品；跨多仓库编排；不能接受 worker 以你的 OS 用户身份执行命令（Windows 上 `blockedCommands` 对 worker 不生效）。
+看板图为 **0.4.1 包内 `assets/board/` 页面 + 隔离本地合成数据演示端点**的截图（headless Chrome，不连接正式 DSH，也不使用真实 profile / `stateDir`；9 位虚构成员 + 主控、26 张虚构工单，无真实数据；团队图加了标题版式）。微信与 Grill 为**合成演示画面**（脱敏重绘，非真实微信界面），不含真实聊天、账号、密钥或内部路径。**点击任一张图片可看 1600×1000 原图。**
 
-## 快速开始
+| 看板 · 总览 | 看板 · 团队 |
+| :---: | :---: |
+| [![看板总览：9 位成员、主控与三列工单](docs/screenshots/readme/board-overview.webp)](docs/screenshots/readme/board-overview.webp) | [![团队：主控居中、左右分列](docs/screenshots/readme/board-teammates.webp)](docs/screenshots/readme/board-teammates.webp) |
+| **谁在干、卡在哪、该谁介入。**<br>9 位成员 + 主控；26 张工单按 7 / 11 / 8 分列，列内翻页。 | **主控居中，左右分列。**<br>每张卡都有角色、状态与当前工单。 |
+| **看板 · 工单详情** | **看板 · 待人工** |
+| [![工单详情：状态、负责人、授权范围](docs/screenshots/readme/board-ticket-card.webp)](docs/screenshots/readme/board-ticket-card.webp) | [![待人工列：阻塞工单列表](docs/screenshots/readme/board-needs-person.webp)](docs/screenshots/readme/board-needs-person.webp) |
+| **工单详情，不用翻聊天记录。**<br>状态、负责人、更新时间、工单 ID 与授权范围都在卡里。 | **哪些事需要人，一眼找到。**<br>「待人工」单独成列；图示为阻塞项，待审 / 失败也归入此列。 |
 
-前置：DSH 0.4+（实测 `0.4.0-alpha.1`）、Node.js ≥ 22.19（或 24+）、pnpm 11.7、git。
+| 微信通道 · 演示画面 | Grill 选择卡 · 演示画面 |
+| :---: | :---: |
+| [![微信通道：你从哪儿问，都行](docs/screenshots/readme/weixin-channel-demo.webp)](docs/screenshots/readme/weixin-channel-demo.webp) | [![Grill 选择卡：问清楚，再开工](docs/screenshots/readme/grill-question-card.webp)](docs/screenshots/readme/grill-question-card.webp) |
+| **你从哪儿问，都行。**<br>微信扫码直连；结果，都回到你问的那一处。合成对话，非真实微信界面。 | **问清楚，再开工。**<br>推荐项排第一，可自由输入、可跳过；点选后回答直接回到主控本轮。 |
+
+## 安装
+
+前置：**Windows + DSH 0.4+**（`engines.dsh ^0.4.0-alpha.1`；**已在 DSH 0.4.0-rc.1 实测**）、Node.js `^22.19.0 || >=24.0.0`。
+
+### 方式一：DSH 插件市场（推荐）
+
+打开 DSH 的 **插件 → 插件市场**，搜索 **`dsh-windows-superagent`** 并安装。已收录于 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/HiSeax__dsh-windows-superagent--packages-dsh-windows-superagent.yml)（[PR #27407](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/27407)，已合并；收录条目的 tarball 指向 v0.4.1）。
+
+### 方式二：官方 Release tgz
+
+[v0.4.1 Release](https://github.com/HiSeax/dsh-windows-superagent/releases/tag/v0.4.1) 的资产 [`dsh-windows-superagent-0.4.1.tgz`](https://github.com/HiSeax/dsh-windows-superagent/releases/download/v0.4.1/dsh-windows-superagent-0.4.1.tgz)（478,255 B）<br>
+**SHA-256：`0ce9ff50150d7234c868dc09fba3ef4e71988c3e8107cdbfacbd996efd1e6f38`**
 
 ```powershell
-git clone https://github.com/HiSeax/dsh-windows-superagent.git
-cd dsh-windows-superagent
-pnpm install
-pnpm --filter dsh-windows-superagent check     # typecheck + 测试 + 构建
-
-dsh plugin --profile superagent add "link:$PWD\packages\dsh-windows-superagent"
-
-# 必填：<DSH_HOME>\profiles\superagent\cordis.patch.yml → config.stateDir（Windows 绝对路径）
-node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs status --profile superagent  # 0 = 正常
-node packages\dsh-windows-superagent\scripts\dsh-windows-superagent.mjs start  --profile superagent
+$tgz = "$env:TEMP\dsh-windows-superagent-0.4.1.tgz"
+Invoke-WebRequest "https://github.com/HiSeax/dsh-windows-superagent/releases/download/v0.4.1/dsh-windows-superagent-0.4.1.tgz" -OutFile $tgz
+(Get-FileHash $tgz -Algorithm SHA256).Hash
+# 应为 0CE9FF50150D7234C868DC09FBA3EF4E71988C3E8107CDBFACBD996EFD1E6F38
+dsh plugin --profile superagent add $tgz
 ```
 
-> 0.4.1 起看板（`assets/board/`）已合入 `dsh-windows-superagent`，**只需安装一个插件**；侧栏的「Superagent」与「看板」以及「开始」页右栏的看板 guide 卡片/页签一起提供。若之前装过旧 `dsh-windows-superagent-board`，请先按 [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md) 移除旧包和手工 `superagent-board` 入口。DSH 0.2.6 的旧 release 资产仅作历史版本保留。
+### 从 0.4.0 升级
 
-更多：**[SETUP.md](SETUP.md)** · 挂载示例 [`examples/profiles/desktop/cordis.patch.example.yml`](examples/profiles/desktop/cordis.patch.example.yml) · 端到端演示 [`examples/walkthrough.md`](examples/walkthrough.md)
+直接升级到 0.4.1 即可，配置与 `stateDir` 数据不变。若此前另外装过旧的 `dsh-windows-superagent-board`：先 `dsh plugin --profile <profile> remove dsh-windows-superagent-board`，再删掉 profile 的 `cordis.patch.yml` 里手写的 `- id: superagent-board` 行。**0.4.1 起不要同时装旧看板包**——看板已内置。详见 [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md)。
 
-## 0.4.1 有什么新东西
+## 快速上手
 
-**看板并入 `dsh-windows-superagent` 单包**：安装一个插件同时提供 Superagent 与看板；包含 v0.4.0 的全部内容；看板默认开启，随插件启动；侧栏「Superagent」/「看板」双入口与右栏看板 guide 卡、页签、iframe、API 保留；从 v0.4.0 可直接升级（曾另装旧 board 包的 profile 需先移除旧包及手工 `superagent-board` 行）。完整说明见 [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md)。
+1. 按上面任一方式安装 `dsh-windows-superagent`（只需这一个包）。
+2. 在 `<DSH_HOME>\profiles\<profile>\cordis.patch.yml` 的 `dsh-windows-superagent` 配置里填 `stateDir`：**必填，必须是绝对 Windows 路径**。
+3. 按 DSH 提示重载 / 重启后，侧栏会出现「Superagent」与「看板」；看板页面在 `/superagent-board/`。
+4. 想让某个通道接活：启用对应 Source、把发送者加入 **Policy → allowed**，并先留在默认的 `observe` 看清楚，再切 `auto`。
 
-## 0.4.0 有什么新东西
+更多：[SETUP.md](SETUP.md) · [挂载示例](examples/profiles/desktop/cordis.patch.example.yml) · [端到端演示](examples/walkthrough.md)
 
-**superagent 0.4.0 正式支持 DSH 0.4.0-alpha.1**：0.4 活源码已回迁 release 仓库，并保留微信推送窗口重试、心跳收口、有界关闭、成员记忆隔离等 release 独有修复；同时发出真实 `board-endpoint.json`、带 token 的只读 `/health` 与更清楚的 pending 回复结果。完整说明见 [0.4.0 更新公告](docs/RELEASE-NOTES-0.4.0.md)。
+## 安全边界
 
-## 0.3.0 有什么新东西
+- **默认不接任何入站消息（default closed）**。新装只启用 `github` Source（其 allowed 默认为空）；`weixin` / `feishu` / `local` 三个 Source 随包 `disabled: true`；所有 Source 的 allow-list 默认空；accept 模式默认 `observe`——只记录 would-accept，不接单。全新安装不会有任何通道消息驱动工作。
+- **先观察，再自动。** 显式请求在每种模式都可用；主动接单要求至少命中一条规则。**Superagent 主面板的「评估 / Eval」页**可回看每次评估与「本会接单」的 observe 记录。
+- **授权范围内才动手。** 每个工单带 Mandate（授权范围）和线程订阅；成员只向主控汇报；只有人能定的事标 `blocked`。
+- **Windows 命令隔离的已知边界。** worker 以你的 OS 用户身份执行命令；`blockedCommands` 在 Windows 上对 worker **不生效**。命令隔离重要时，用专用 OS 账户 + agent 自己的 GitHub 账户（见 [WINDOWS-ADAPT.md](packages/dsh-windows-superagent/WINDOWS-ADAPT.md)）。
+- **研究原型。** 可能有 bug，代码风格未必一致；不是 DeepSeek 官方产品，DSH 是独立产品、不包含在本仓库。
 
-成员工具可逐项选择、成员交活后主动唤醒主控、界面内存看门狗、任务规划文件、团队管理面板、按活动空闲触发的心跳，以及看板修复。完整中文说明见 [0.3.0 更新公告](docs/RELEASE-NOTES-0.3.0.md)。
+### 适用 / 不适用
 
-## 0.2.6 有什么新东西
+**适合**：一个仓库一个团队；已有你常用的通道；要开分支、开 PR 并把结果回在原对话；愿意先 `observe` 再 `auto`；Windows + DSH 0.4+。<br>
+**不适合**：想要打磨好的成品；跨多仓库编排；不能接受 worker 以你的 OS 用户身份执行命令。
 
-| 变更 | 说明 |
-| --- | --- |
-| 选择卡 100 秒超时 | `ask_user_question` 以 `timed`（100 s）运行；无人应答返回 `pending`，回合继续，卡仍可后答 |
-| GitHub 变为可选 | 探测失败 → 面板提示 + 照常运行；未配置 → 静默降级到本地仓库 |
-| 本地 git 兜底 | 新增 `executor.repositoryPath`（默认 `<stateDir>/workspace/repo`，缺则 `git init -b main` + 一次空提交） |
-| 默认可无远端开工 | `executor.prepare` 为空时，工单目录用 `git worktree add` 准备 |
-| 看板刷新按钮并入标题行 | 窄侧栏不再单独占一行，标题行始终单行 |
+### 依赖边界与卸载
 
-完整历史：[CHANGELOG.md](CHANGELOG.md)
+本插件**不修改任何 DSH 官方文件**，只通过 profile 的 `cordis.patch.yml`、profile 的 `node_modules` junction 以及 Settings/profile 中的值接入。卸载：`dsh plugin --profile <profile> remove dsh-windows-superagent`，再清理 profile 中为它添加的 insert/config 行；如果该 profile 只为它而建，可按需删除 profile 目录。DSH 官方安装本身不会被改动。
 
 ## 架构
 
 ```
 消息 ──► Source ──► Eval（Policy 闸门）──► Ticket ──► Executor 会话 ──► Report / Reply
-                     │                                  └─ 队友子会话
-                     └─ accept 原子落地：Ticket + Mandate + Subscription + 首个 Assignment + 确认回复
+                      │                                  └─ 队友子会话
+                      └─ accept 原子落地：Ticket + Mandate + Subscription + Assignment + 确认回复
 ```
 
-- **Eval**：在名单上且点名 agent = 显式请求；其他消息走准入表与 accept 模式。
-- **工单**：独立会话（`worker-<ticketId>`）与目录；只有人能定的事标 `blocked`。
-- **回报**：确认 / 答复 / 结果 / 需要关注——每条都由规则授权。
-- **细节**：[`docs/concepts.md`](docs/concepts.md)、[`packages/dsh-windows-superagent/docs/`](packages/dsh-windows-superagent/docs/002-authorization.md)
+- **你只跟主控交流**：主控派活 → 成员执行 → 成员回报 → 主控汇总。
+- **Source**：GitHub、飞书、本地 DSH 会话、微信（iLink Bot）。
+- **Policy**：准入表、accept 模式、主动规则、Mandate。
+- **更细的设计**：[`docs/concepts.md`](docs/concepts.md) · [`packages/dsh-windows-superagent/docs/002-authorization.md`](packages/dsh-windows-superagent/docs/002-authorization.md)
 
-## 截图
+## 目录结构
 
-看板截图来自**隔离演示实例**（独立 profile、独立端口、临时 `stateDir`），数据**虚构**。
-
-| 总览 | 工单详情 | 队友 | 需要人处理 |
-| --- | --- | --- | --- |
-| ![总览](docs/screenshots/board-overview.png) | ![工单](docs/screenshots/board-ticket-card.png) | ![队友](docs/screenshots/board-teammates.png) | ![需要人](docs/screenshots/board-needs-person.png) |
-
-| 微信通道（真实对话，已脱敏） | Grill 选择卡（隔离实例） |
-| --- | --- |
-| ![微信](docs/screenshots/weixin-channel-demo.png) | ![选择卡](docs/screenshots/grill-question-card.png) |
-
-*微信图已裁剪手机状态栏/顶栏/输入栏；选择卡截图来自隔离实例，执行器会话拿不到该工具——只有主控会话向人提问。*
-
-## 通道
-
-| 通道 | 默认 | 要点 |
-| --- | --- | --- |
-| GitHub | 启用 | 一个仓库一个团队；PR/issue/评论触发，回复回到原线程 |
-| 飞书 | 关闭 | 需要 bot 的 `lark-cli` |
-| 本地 DSH 会话 | 关闭 | 指定某个普通会话的 id 作为信道 |
-| 微信（iLink Bot） | 关闭 | 个人号扫码登录，无需 app id / secret |
-
-<details>
-<summary><b>微信通道细节（登录、推送窗口、图片、长消息）</b></summary>
-
-**连接**：启用 `dsh-windows-superagent-weixin` → 重启 → `<stateDir>/weixin-qrcode.png` 出码（数分钟失效，最多自动刷新 3 次）→ 微信 8.0.69+ 扫码确认 → 登录态存 `<stateDir>/weixin-bot.json`。对方 **wxid** 需加入 Policy 的 Weixin allowed list。
-
-**推送窗口**（实测）：iLink 只在对方**最后一条消息之后约 1 小时**内允许主动推送，超时后 `sendMessage` 返回 `ret=-2`。因此排队回复应短命；对方再发一条后积压会补发。被拒的发送记在 `weixin-send` 健康项，不静默丢弃。
-
-**图片**：入站图片解密落到 `<stateDir>/weixin-media/`（按内容哈希），评估模型直接读；出站 `orchestrator_reply` 的 `attachments` 最多 4 张，支持 png/jpeg/webp/gif，单图默认上限 10 MiB。
-
-**长消息**：单条上限 4000 字符，优先在段落/换行处切分后分条发送；微信不渲染 Markdown，回复形态由内置技能约束为短分点与「回 1 / 回 2」。
-
-**健康项**：`weixin`（登录）、`weixin-poll`、`weixin-send`、`weixin-upload`、`weixin-media`。
-
-</details>
-
-## Windows 适配
-
-| 上游（Unix-only） | 本发布 |
-| --- | --- |
-| `fcntl`、`tmux`、`#!/bin/sh` shim、`bash` 工具、只认 `/…` | 盘符/UNC 路径、`PATHEXT`、`pwsh` shell 工具、`windowsHide`、大小写不敏感路径、无 tmux/fcntl 的服务管理器、`install-windows.ps1` |
-| — | `taskkill /T /F` 前做 PID 身份校验（fail-closed）、DSH ≥ 0.2 闸门、安装器只改显式指定的 profile |
-
-已知限制：`blockedCommands` 在 Windows 上**对 worker 不生效**（worker shim 是 `#!/bin/sh` 脚本）。命令隔离重要时，用专用 OS 账户 + agent 自己的 GitHub 账户。
-
-## 配置参考
-
-| 内容 | 位置 |
-| --- | --- |
-| 插件挂载、`stateDir`、`heartbeat`、通道开关 | `<DSH_HOME>\profiles\<profile>\cordis.patch.yml` |
-| `executor.repositoryPath`、`executor.prepare` | 同上（`executor` 块；空 = 默认本地仓库 + worktree） |
-| 准入表、accept 模式、主动规则、Mandate | Settings / Source 卡片（Policy schema） |
-| 执行器环境变量 | 每个 Assignment：`DSH_SUPERAGENT_DIR`、`DSH_SUPERAGENT_NAME`、`DSH_SUPERAGENT_TICKET`、`DSH_SUPERAGENT_BLOCKED_COMMANDS` |
-
-## 常见坑
-
-<details>
-<summary><b>展开</b></summary>
-
-| 现象 | 处理 |
-| --- | --- |
-| 插件拒绝启动 | 缺 `stateDir`；必填且必须是绝对路径 |
-| “同一目录只能一个宿主” | 一个 `stateDir` 同一时间只允许一个 DSH 宿主 |
-| 控制台窗口闪 | 本发布已 `windowsHide`；仍闪说明跑的是上游构建 |
-| worker 不理会 `blockedCommands` | Windows 已知限制，见上 |
-| 改错 profile 起不来 | 用同目录 `cordis.patch.yml.bak-*` 恢复，或删掉你加的 `insert` 行 |
-| junction 指向不存在 | 目标必须是存在的本地路径，别用网络盘 |
-| 复制 state 后 `setupPending`，或看板读到别的部署 | 见 [docs/ops-notes.md](docs/ops-notes.md)：副本设置仍指向原 `worker-bin`；`DSH_SUPERAGENT_BOARD_PORT` 同时被编排器与看板读取 |
-
-</details>
-
-## 技能
-
-编排器可搭配任意 DSH 技能库，不自带也不要求特定技能。内置只有 **`dsh-windows-superagent-grill`**：一轮访谈的提问协议（问题树、推荐项第一、自由输入兜底、事实自查不问人），只在主控会话配合 `ask_user_question` 使用。
-
-## 开发
-
-```powershell
-pnpm --filter dsh-windows-superagent check          # typecheck + vitest + build
+```
+.
+├── README.md / README.en.md / CHANGELOG.md
+├── docs/
+│   ├── assets/readme-hero.{zh,en}.png       首屏 banner
+│   ├── screenshots/readme/*.webp            本页 6 张 16:10 演示图（1600×1000）
+│   ├── concepts.md · RELEASE-NOTES-0.4.1.md · …
+├── examples/                                  profile 示例 / policy 示例 / walkthrough
+├── packages/
+│   ├── dsh-windows-superagent/               唯一要装的插件：编排 + 内置看板
+│   │   ├── assets/board/                     0.4.1 起随包发运的看板 UI
+│   │   ├── src/ · tests/ · docs/             000–008 设计文档与测试
+│   │   └── scripts/
+│   └── dsh-windows-superagent-board/         0.4.0 及以前的独立旧看板 — 0.4.1 起勿装
+└── tools/                                    watchdog / session-log 维护脚本（可选，需自行部署）
 ```
 
-`packages/dsh-windows-superagent-board` 是 0.4.0 及之前的独立看板旧包，仅作历史对照，0.4.1 起不再需要单独构建或安装。
+## 测试与兼容性
 
-部分上游测试在 Windows 上按构造失败（symlink、`chmod`、tmux 型 service-script spec），原因见
-[`WINDOWS-ADAPT.md`](packages/dsh-windows-superagent/WINDOWS-ADAPT.md)。
+| 项 | 值 |
+| --- | --- |
+| 包 | `dsh-windows-superagent@0.4.1` — 单包（含看板） |
+| DSH 兼容 | `engines.dsh: ^0.4.0-alpha.1`；0.4.0-alpha.1 验证，**DSH 0.4.0-rc.1 已实测** |
+| Node | `^22.19.0 || >=24.0.0` |
+| 自检 | `pnpm --filter dsh-windows-superagent check`（typecheck + vitest + build） |
+
+- 已在本机 DSH 0.4.0-rc.1 的正式实例上运行本版（0.4.1）并验证插件加载正常。
+- 部分上游测试在 Windows 上按构造失败（symlink、`chmod`、tmux 型 service-script spec），原因与适配清单见 [`WINDOWS-ADAPT.md`](packages/dsh-windows-superagent/WINDOWS-ADAPT.md)。
+- 完整变更：[CHANGELOG.md](CHANGELOG.md) · [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md) · [v0.4.1 GitHub Release](https://github.com/HiSeax/dsh-windows-superagent/releases/tag/v0.4.1)
+
+## 文档与更新
+
+- [SETUP.md](SETUP.md) — 部署与配置
+- [docs/concepts.md](docs/concepts.md) — Source → Eval → Ticket → Executor → Report
+- [docs/006-deployment.md](packages/dsh-windows-superagent/docs/006-deployment.md) — 通道运维：微信登录、推送窗口、图片、长消息、健康项
+- [docs/ops-notes.md](docs/ops-notes.md) — 复制 state、端口与常见运维问题
+- [packages/dsh-windows-superagent/docs/](packages/dsh-windows-superagent/docs/) — 000–008 设计文档
+- [CHANGELOG.md](CHANGELOG.md) — 全版本变更
+- [0.4.1 更新公告](docs/RELEASE-NOTES-0.4.1.md) — 看板并入单包
+
+## 致谢
+
+- [DeepSeek Harness](https://www.deepseek.com/en/harness/) 提供 DSH 平台、Session 运行时与插件 API。
+- 上游研究原型的作者，以及早期 Windows 适配工作的参与者：本发布在那些工作与经验之上整理而来。
+- 所有试用、提出问题与反馈的人。
 
 ## 许可与免责
 
 - **研究原型**，可能有 bug，代码风格未必一致；与任何内部版本都不完全等价。
 - **非 DeepSeek 官方产品**；DSH 是另一个独立产品，不包含在本仓库。
-- 截图：看板为虚构数据；微信截图为真实对话，已裁剪脱敏。
-- 许可：插件与旧的 board 包均为 **MIT**（见 [LICENSE](LICENSE)），第三方依赖各自持证。
+- 截图：看板为隔离演示实例的虚构数据；微信与 Grill 为合成演示画面，不含真实数据。
+- MIT 许可，见 [LICENSE](LICENSE)。
